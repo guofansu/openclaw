@@ -454,17 +454,13 @@ export function applyJobResult(
         // so a persistent throw doesn't cause a MIN_REFIRE_GAP_MS hot loop.
         recordScheduleComputeError({ state, job, err });
       }
-      if (job.schedule.kind === "cron") {
-        // Safety net: ensure the next fire is at least MIN_REFIRE_GAP_MS
-        // after the current run ended.  Prevents spin-loops when the
-        // schedule computation lands in the same second due to
-        // timezone/croner edge cases (see #17821).
-        const minNext = result.endedAt + MIN_REFIRE_GAP_MS;
-        job.state.nextRunAtMs =
-          naturalNext !== undefined ? Math.max(naturalNext, minNext) : minNext;
-      } else {
-        job.state.nextRunAtMs = naturalNext;
-      }
+      // Safety net: ensure the next fire is at least MIN_REFIRE_GAP_MS
+      // after the current run ended.  Prevents spin-loops when the
+      // schedule computation lands at or before endedAt — for cron
+      // schedules due to timezone/croner edge cases (#17821), and for
+      // every-schedules when execution time exceeds the interval (#52097).
+      const minNext = result.endedAt + MIN_REFIRE_GAP_MS;
+      job.state.nextRunAtMs = naturalNext !== undefined ? Math.max(naturalNext, minNext) : minNext;
     } else {
       job.state.nextRunAtMs = undefined;
     }
