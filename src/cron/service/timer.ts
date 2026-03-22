@@ -455,12 +455,21 @@ export function applyJobResult(
         recordScheduleComputeError({ state, job, err });
       }
       // Safety net: ensure the next fire is at least MIN_REFIRE_GAP_MS
-      // after the current run ended.  Prevents spin-loops when the
-      // schedule computation lands at or before endedAt — for cron
-      // schedules due to timezone/croner edge cases (#17821), and for
-      // every-schedules when execution time exceeds the interval (#52097).
+      // after the current run ended.  For cron schedules this is
+      // unconditional — second-granularity expressions can land right at
+      // endedAt causing spin-loops (#17821).  For every-schedules we
+      // only enforce the floor when naturalNext lands at or before
+      // endedAt (execution time >= interval, #52097); when the next
+      // tick is already past endedAt the job keeps its natural cadence
+      // so short-interval every-jobs aren't penalised by 2 s.
       const minNext = result.endedAt + MIN_REFIRE_GAP_MS;
-      job.state.nextRunAtMs = naturalNext !== undefined ? Math.max(naturalNext, minNext) : minNext;
+      if (naturalNext === undefined) {
+        job.state.nextRunAtMs = minNext;
+      } else if (job.schedule.kind === "every" && naturalNext > result.endedAt) {
+        job.state.nextRunAtMs = naturalNext;
+      } else {
+        job.state.nextRunAtMs = Math.max(naturalNext, minNext);
+      }
     } else {
       job.state.nextRunAtMs = undefined;
     }
