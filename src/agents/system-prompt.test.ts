@@ -551,6 +551,9 @@ describe("buildAgentSystemPrompt", () => {
 
     expect(prompt).toContain("message: Send messages and channel actions");
     expect(prompt).toContain("### message tool");
+    expect(prompt).toContain(
+      "Before browser, exec, write, or other potentially long-running external actions, send one short kickoff update with `message` first, then perform the tool action.",
+    );
     expect(prompt).toContain(`respond with ONLY: ${SILENT_REPLY_TOKEN}`);
   });
 
