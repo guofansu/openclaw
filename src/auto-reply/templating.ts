@@ -1,5 +1,6 @@
 import type { StickerMetadata } from "../../extensions/telegram/api.js";
 import type { ChannelId } from "../channels/plugins/types.js";
+import type { ReplyToMode } from "../config/types.base.js";
 import type {
   MediaUnderstandingDecision,
   MediaUnderstandingOutput,
@@ -150,7 +151,7 @@ export type MsgContext = {
   /** Platform-native channel/conversation id (e.g. Slack DM channel "D…" id). */
   NativeChannelId?: string;
   /** Pre-resolved replyToMode including per-channel overrides. */
-  ReplyToMode?: "off" | "first" | "all";
+  ReplyToMode?: ReplyToMode;
   /** Telegram forum supergroup marker. */
   IsForum?: boolean;
   /** Warning: DM has topics enabled but this message is not in a topic. */
