@@ -1413,6 +1413,17 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
     // from being re-armed by a later onPartialReply call (ID=2964357928).
     let previewSendFailed = false;
     const STREAM_PATCH_INTERVAL_MS = 200;
+    /** Maximum time (ms) to wait for an in-flight preview POST/PATCH before
+     *  proceeding with final delivery.  Prevents a stalled Mattermost request
+     *  from blocking the authoritative reply indefinitely. */
+    const PREVIEW_WAIT_TIMEOUT_MS = 5_000;
+
+    /** Await `p` but resolve after `ms` if still pending.  Never rejects. */
+    const awaitPreviewInflight = (p: Promise<unknown>): Promise<void> =>
+      Promise.race([
+        p.catch(() => {}),
+        new Promise<void>(r => setTimeout(r, PREVIEW_WAIT_TIMEOUT_MS)),
+      ]);
 
     // Edit-in-place streaming is opt-in: only activate when blockStreaming is
     // explicitly true. When the config key is absent (undefined) we leave the
@@ -1437,7 +1448,7 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
       // POST/PATCH — the busy-wait on patchSending had a race where patchSending
       // could clear before the network request settled (ID=2965256849).
       if (patchInflight) {
-        await patchInflight.catch(() => {});
+        await awaitPreviewInflight(patchInflight);
       }
       const rawText = pendingPatchText;
       if (!rawText) return;
@@ -1576,7 +1587,7 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
               // cleanup below can capture and delete it.
               stopPatchInterval();
               if (patchInflight) {
-                await patchInflight.catch(() => {});
+                await awaitPreviewInflight(patchInflight);
               }
             } else {
               // Same thread: flush pending patches normally.
@@ -1748,7 +1759,7 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
             // Await the in-flight promise directly so we never miss a late-resolving
             // POST — a 3s timeout would race on slow Mattermost links (ID=2964616785).
             if (patchInflight) {
-              await patchInflight.catch(() => {});
+              await awaitPreviewInflight(patchInflight);
             }
             patchSending = false;
             const orphanId = streamMessageId;
@@ -2040,3 +2051,4 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
     await slashShutdownCleanup;
   }
 }
+
