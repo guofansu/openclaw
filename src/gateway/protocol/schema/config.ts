@@ -7,7 +7,21 @@ const ConfigSchemaLookupPathString = Type.String({
   pattern: "^[A-Za-z0-9_./\\[\\]\\-*]+$",
 });
 
-export const ConfigGetParamsSchema = Type.Object({}, { additionalProperties: false });
+const ConfigLocaleLiteral = Type.Union([
+  Type.Literal("en"),
+  Type.Literal("zh-CN"),
+  Type.Literal("zh-TW"),
+  Type.Literal("pt-BR"),
+  Type.Literal("de"),
+  Type.Literal("es"),
+]);
+
+export const ConfigGetParamsSchema = Type.Object(
+  {
+    locale: Type.Optional(ConfigLocaleLiteral),
+  },
+  { additionalProperties: false },
+);
 
 export const ConfigSetParamsSchema = Type.Object(
   {
@@ -31,7 +45,12 @@ const ConfigApplyLikeParamsSchema = Type.Object(
 export const ConfigApplyParamsSchema = ConfigApplyLikeParamsSchema;
 export const ConfigPatchParamsSchema = ConfigApplyLikeParamsSchema;
 
-export const ConfigSchemaParamsSchema = Type.Object({}, { additionalProperties: false });
+export const ConfigSchemaParamsSchema = Type.Object(
+  {
+    locale: Type.Optional(ConfigLocaleLiteral),
+  },
+  { additionalProperties: false },
+);
 
 export const ConfigSchemaLookupParamsSchema = Type.Object(
   {

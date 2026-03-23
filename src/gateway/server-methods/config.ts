@@ -24,6 +24,7 @@ import {
   lookupConfigSchema,
   type ConfigSchemaResponse,
 } from "../../config/schema.js";
+import { resolveConfigLocale } from "../../config/schema.labels.i18n.js";
 import { extractDeliveryInfo } from "../../config/sessions.js";
 import type { ConfigValidationIssue, OpenClawConfig } from "../../config/types.openclaw.js";
 import {
@@ -242,7 +243,7 @@ async function tryWriteRestartSentinelPayload(
   }
 }
 
-function loadSchemaWithPlugins(): ConfigSchemaResponse {
+function loadSchemaWithPlugins(locale?: string): ConfigSchemaResponse {
   const cfg = loadConfig();
   const workspaceDir = resolveAgentWorkspaceDir(cfg, resolveDefaultAgentId(cfg));
   const pluginRegistry = loadOpenClawPlugins({
@@ -277,6 +278,7 @@ function loadSchemaWithPlugins(): ConfigSchemaResponse {
       configSchema: entry.configSchema?.schema,
       configUiHints: entry.configSchema?.uiHints,
     })),
+    locale: locale ? resolveConfigLocale(locale) : undefined,
   });
 }
 
@@ -285,15 +287,17 @@ export const configHandlers: GatewayRequestHandlers = {
     if (!assertValidParams(params, validateConfigGetParams, "config.get", respond)) {
       return;
     }
+    const locale = (params as { locale?: string }).locale;
     const snapshot = await readConfigFileSnapshot();
-    const schema = loadSchemaWithPlugins();
+    const schema = loadSchemaWithPlugins(locale);
     respond(true, redactConfigSnapshot(snapshot, schema.uiHints), undefined);
   },
   "config.schema": ({ params, respond }) => {
     if (!assertValidParams(params, validateConfigSchemaParams, "config.schema", respond)) {
       return;
     }
-    respond(true, loadSchemaWithPlugins(), undefined);
+    const locale = (params as { locale?: string }).locale;
+    respond(true, loadSchemaWithPlugins(locale), undefined);
   },
   "config.schema.lookup": ({ params, respond, context }) => {
     if (

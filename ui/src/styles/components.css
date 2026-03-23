@@ -3497,7 +3497,8 @@ td.data-table-key-col {
 }
 
 .cmd-palette__input {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 14px 18px;
   background: transparent;
   border: none;
@@ -3588,6 +3589,43 @@ td.data-table-key-col {
   font-family: var(--mono);
   font-size: 10px;
   line-height: 1.4;
+}
+
+/* Language switcher button in command palette */
+.cmd-palette__input-wrapper {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.cmd-palette__lang-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out);
+  flex-shrink: 0;
+}
+
+.cmd-palette__lang-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.cmd-palette__lang-btn:focus-visible {
+  outline: none;
+  border-color: var(--ring);
+  box-shadow: var(--focus-ring);
 }
 
 /* ===========================================

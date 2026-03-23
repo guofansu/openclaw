@@ -1,4 +1,5 @@
 import { html, nothing, type TemplateResult } from "lit";
+import { t } from "../../i18n/index.ts";
 import { icons } from "../icons.ts";
 import type { ThemeTransitionContext } from "../theme-transition.ts";
 import type { ThemeMode, ThemeName } from "../theme.ts";
@@ -309,79 +310,83 @@ type SectionCategory = {
   sections: Array<{ key: string; label: string }>;
 };
 
-const SECTION_CATEGORIES: SectionCategory[] = [
-  {
-    id: "core",
-    label: "Core",
-    sections: [
-      { key: "env", label: "Environment" },
-      { key: "auth", label: "Authentication" },
-      { key: "update", label: "Updates" },
-      { key: "meta", label: "Meta" },
-      { key: "logging", label: "Logging" },
-    ],
-  },
-  {
-    id: "ai",
-    label: "AI & Agents",
-    sections: [
-      { key: "agents", label: "Agents" },
-      { key: "models", label: "Models" },
-      { key: "skills", label: "Skills" },
-      { key: "tools", label: "Tools" },
-      { key: "memory", label: "Memory" },
-      { key: "session", label: "Session" },
-    ],
-  },
-  {
-    id: "communication",
-    label: "Communication",
-    sections: [
-      { key: "channels", label: "Channels" },
-      { key: "messages", label: "Messages" },
-      { key: "broadcast", label: "Broadcast" },
-      { key: "talk", label: "Talk" },
-      { key: "audio", label: "Audio" },
-    ],
-  },
-  {
-    id: "automation",
-    label: "Automation",
-    sections: [
-      { key: "commands", label: "Commands" },
-      { key: "hooks", label: "Hooks" },
-      { key: "bindings", label: "Bindings" },
-      { key: "cron", label: "Cron" },
-      { key: "approvals", label: "Approvals" },
-      { key: "plugins", label: "Plugins" },
-    ],
-  },
-  {
-    id: "infrastructure",
-    label: "Infrastructure",
-    sections: [
-      { key: "gateway", label: "Gateway" },
-      { key: "web", label: "Web" },
-      { key: "browser", label: "Browser" },
-      { key: "nodeHost", label: "NodeHost" },
-      { key: "canvasHost", label: "CanvasHost" },
-      { key: "discovery", label: "Discovery" },
-      { key: "media", label: "Media" },
-    ],
-  },
-  {
-    id: "appearance",
-    label: "Appearance",
-    sections: [
-      { key: "__appearance__", label: "Appearance" },
-      { key: "ui", label: "UI" },
-      { key: "wizard", label: "Setup Wizard" },
-    ],
-  },
-];
+function getSectionCategories(): SectionCategory[] {
+  return [
+    {
+      id: "core",
+      label: t("config.categories.core"),
+      sections: [
+        { key: "env", label: t("config.categories.env") },
+        { key: "auth", label: t("config.categories.auth") },
+        { key: "update", label: t("config.categories.update") },
+        { key: "meta", label: t("config.categories.meta") },
+        { key: "logging", label: t("config.categories.logging") },
+      ],
+    },
+    {
+      id: "ai",
+      label: t("config.categories.aiAgents"),
+      sections: [
+        { key: "agents", label: t("tabs.agents") },
+        { key: "models", label: t("config.categories.models") },
+        { key: "skills", label: t("tabs.skills") },
+        { key: "tools", label: t("config.categories.tools") },
+        { key: "memory", label: t("config.categories.memory") },
+        { key: "session", label: t("config.categories.session") },
+      ],
+    },
+    {
+      id: "communication",
+      label: t("config.categories.communication"),
+      sections: [
+        { key: "channels", label: t("tabs.channels") },
+        { key: "messages", label: t("config.categories.messages") },
+        { key: "broadcast", label: t("config.categories.broadcast") },
+        { key: "talk", label: t("config.categories.talk") },
+        { key: "audio", label: t("config.categories.audio") },
+      ],
+    },
+    {
+      id: "automation",
+      label: t("config.categories.automation"),
+      sections: [
+        { key: "commands", label: t("config.categories.commands") },
+        { key: "hooks", label: t("config.categories.hooks") },
+        { key: "bindings", label: t("config.categories.bindings") },
+        { key: "cron", label: t("config.categories.cron") },
+        { key: "approvals", label: t("config.categories.approvals") },
+        { key: "plugins", label: t("config.categories.plugins") },
+      ],
+    },
+    {
+      id: "infrastructure",
+      label: t("config.categories.infrastructure"),
+      sections: [
+        { key: "gateway", label: t("config.categories.gateway") },
+        { key: "web", label: t("config.categories.web") },
+        { key: "browser", label: t("config.categories.browser") },
+        { key: "nodeHost", label: t("config.categories.nodeHost") },
+        { key: "canvasHost", label: t("config.categories.canvasHost") },
+        { key: "discovery", label: t("config.categories.discovery") },
+        { key: "media", label: t("config.categories.media") },
+      ],
+    },
+    {
+      id: "appearance",
+      label: t("config.categories.appearance"),
+      sections: [
+        { key: "__appearance__", label: t("config.categories.appearance") },
+        { key: "ui", label: t("config.categories.ui") },
+        { key: "wizard", label: t("config.categories.wizard") },
+      ],
+    },
+  ];
+}
 
 // Flat lookup: all categorised keys
-const CATEGORISED_KEYS = new Set(SECTION_CATEGORIES.flatMap((c) => c.sections.map((s) => s.key)));
+const CATEGORISED_KEYS = new Set(
+  getSectionCategories().flatMap((c) => c.sections.map((s) => s.key)),
+);
 
 function getSectionIcon(key: string) {
   return sidebarIcons[key as keyof typeof sidebarIcons] ?? sidebarIcons.default;
@@ -683,12 +688,14 @@ export function renderConfig(props: ConfigProps) {
   const schemaProps = analysis.schema?.properties ?? {};
 
   const VIRTUAL_SECTIONS = new Set(["__appearance__"]);
-  const visibleCategories = SECTION_CATEGORIES.map((cat) => ({
-    ...cat,
-    sections: cat.sections.filter(
-      (s) => (includeVirtualSections && VIRTUAL_SECTIONS.has(s.key)) || s.key in schemaProps,
-    ),
-  })).filter((cat) => cat.sections.length > 0);
+  const visibleCategories = getSectionCategories()
+    .map((cat) => ({
+      ...cat,
+      sections: cat.sections.filter(
+        (s) => (includeVirtualSections && VIRTUAL_SECTIONS.has(s.key)) || s.key in schemaProps,
+      ),
+    }))
+    .filter((cat) => cat.sections.length > 0);
 
   // Catch any schema keys not in our categories
   const extraSections = Object.keys(schemaProps)
@@ -696,7 +703,9 @@ export function renderConfig(props: ConfigProps) {
     .map((k) => ({ key: k, label: k.charAt(0).toUpperCase() + k.slice(1) }));
 
   const otherCategory: SectionCategory | null =
-    extraSections.length > 0 ? { id: "other", label: "Other", sections: extraSections } : null;
+    extraSections.length > 0
+      ? { id: "other", label: t("config.categories.other") || "Other", sections: extraSections }
+      : null;
 
   const isVirtualSection =
     includeVirtualSections &&

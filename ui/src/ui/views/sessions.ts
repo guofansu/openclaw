@@ -1,4 +1,5 @@
 import { html, nothing } from "lit";
+import { t } from "../../i18n/index.ts";
 import { formatRelativeTimestamp } from "../format.ts";
 import { icons } from "../icons.ts";
 import { pathForTab } from "../navigation.ts";
@@ -214,17 +215,17 @@ export function renderSessions(props: SessionsProps) {
     <section class="card">
       <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
         <div>
-          <div class="card-title">Sessions</div>
-          <div class="card-sub">${props.result ? `Store: ${props.result.path}` : "Active session keys and per-session overrides."}</div>
+          <div class="card-title">${t("sessions.title")}</div>
+          <div class="card-sub">${props.result ? t("sessions.subtitleWithStore", { path: props.result.path }) : t("sessions.subtitle")}</div>
         </div>
         <button class="btn" ?disabled=${props.loading} @click=${props.onRefresh}>
-          ${props.loading ? "Loading…" : "Refresh"}
+          ${props.loading ? t("sessions.loading") : t("sessions.refresh")}
         </button>
       </div>
 
       <div class="filters" style="margin-bottom: 12px;">
         <label class="field-inline">
-          <span>Active</span>
+          <span>${t("sessions.active")}</span>
           <input
             style="width: 72px;"
             placeholder="min"
@@ -239,7 +240,7 @@ export function renderSessions(props: SessionsProps) {
           />
         </label>
         <label class="field-inline">
-          <span>Limit</span>
+          <span>${t("sessions.limit")}</span>
           <input
             style="width: 64px;"
             .value=${props.limit}
@@ -264,7 +265,7 @@ export function renderSessions(props: SessionsProps) {
                 includeUnknown: props.includeUnknown,
               })}
           />
-          <span>Global</span>
+          <span>${t("sessions.global")}</span>
         </label>
         <label class="field-inline checkbox">
           <input
@@ -278,7 +279,7 @@ export function renderSessions(props: SessionsProps) {
                 includeUnknown: (e.target as HTMLInputElement).checked,
               })}
           />
-          <span>Unknown</span>
+          <span>${t("sessions.unknown")}</span>
         </label>
       </div>
 
@@ -293,7 +294,7 @@ export function renderSessions(props: SessionsProps) {
           <div class="data-table-search">
             <input
               type="text"
-              placeholder="Filter by key, label, kind…"
+              placeholder=${t("sessions.searchPlaceholder")}
               .value=${props.searchQuery}
               @input=${(e: Event) => props.onSearchChange((e.target as HTMLInputElement).value)}
             />
@@ -304,19 +305,19 @@ export function renderSessions(props: SessionsProps) {
           props.selectedKeys.size > 0
             ? html`
                 <div class="data-table-bulk-bar">
-                  <span>${props.selectedKeys.size} selected</span>
+                  <span>${props.selectedKeys.size} ${t("sessions.selected")}</span>
                   <button
                     class="btn btn--sm"
                     @click=${props.onDeselectAll}
                   >
-                    Unselect
+                    ${t("sessions.unselect")}
                   </button>
                   <button
                     class="btn btn--sm danger"
                     ?disabled=${props.loading}
                     @click=${props.onDeleteSelected}
                   >
-                    ${icons.trash} Delete
+                    ${icons.trash} ${t("sessions.delete")}
                   </button>
                 </div>
               `
@@ -342,20 +343,20 @@ export function renderSessions(props: SessionsProps) {
                             props.onSelectPage(paginated.map((r) => r.key));
                           }
                         }}
-                        aria-label="Select all on page"
+                        aria-label=${t("sessions.selectAllOnPage")}
                       />`
                       : nothing
                   }
                 </th>
                 ${sortHeader("key", "Key", "data-table-key-col")}
-                <th>Label</th>
-                ${sortHeader("kind", "Kind")}
-                ${sortHeader("updated", "Updated")}
-                ${sortHeader("tokens", "Tokens")}
-                <th>Thinking</th>
-                <th>Fast</th>
-                <th>Verbose</th>
-                <th>Reasoning</th>
+                <th>${t("sessions.columnLabel")}</th>
+                ${sortHeader("kind", t("sessions.columnKind"))}
+                ${sortHeader("updated", t("sessions.columnUpdated"))}
+                ${sortHeader("tokens", t("sessions.columnTokens"))}
+                <th>${t("sessions.columnThinking")}</th>
+                <th>${t("sessions.columnFast")}</th>
+                <th>${t("sessions.columnVerbose")}</th>
+                <th>${t("sessions.columnReasoning")}</th>
               </tr>
             </thead>
             <tbody>

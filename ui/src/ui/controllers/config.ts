@@ -1,3 +1,4 @@
+import { i18n } from "../../i18n/lib/translate.ts";
 import type { GatewayBrowserClient } from "../gateway.ts";
 import type { ConfigSchemaResponse, ConfigSnapshot, ConfigUiHints } from "../types.ts";
 import type { JsonSchema } from "../views/config-form.shared.ts";
@@ -43,7 +44,8 @@ export async function loadConfig(state: ConfigState) {
   state.configLoading = true;
   state.lastError = null;
   try {
-    const res = await state.client.request<ConfigSnapshot>("config.get", {});
+    const locale = i18n.getLocale();
+    const res = await state.client.request<ConfigSnapshot>("config.get", { locale });
     applyConfigSnapshot(state, res);
   } catch (err) {
     state.lastError = String(err);
@@ -61,7 +63,8 @@ export async function loadConfigSchema(state: ConfigState) {
   }
   state.configSchemaLoading = true;
   try {
-    const res = await state.client.request<ConfigSchemaResponse>("config.schema", {});
+    const locale = i18n.getLocale();
+    const res = await state.client.request<ConfigSchemaResponse>("config.schema", { locale });
     applyConfigSchema(state, res);
   } catch (err) {
     state.lastError = String(err);
