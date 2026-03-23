@@ -56,6 +56,7 @@ const mockedModuleIds = [
 
 let registerPreActionHooks: typeof import("./preaction.js").registerPreActionHooks;
 let originalProcessArgv: string[];
+let originalProcessTitleDescriptor: PropertyDescriptor | undefined;
 let originalProcessTitle: string;
 let originalNodeNoWarnings: string | undefined;
 let originalHideBanner: string | undefined;
@@ -75,10 +76,24 @@ afterAll(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   originalProcessArgv = [...process.argv];
+  originalProcessTitleDescriptor = Object.getOwnPropertyDescriptor(process, "title");
   originalProcessTitle = process.title;
   originalNodeNoWarnings = process.env.NODE_NO_WARNINGS;
   originalHideBanner = process.env.OPENCLAW_HIDE_BANNER;
   originalForceStderr = loggingState.forceConsoleToStderr;
+  let interceptedProcessTitle = originalProcessTitle;
+  // Worker-thread Vitest runs do not reliably mutate the real process title,
+  // so capture writes at the property boundary instead.
+  Object.defineProperty(process, "title", {
+    configurable: true,
+    enumerable: originalProcessTitleDescriptor?.enumerable ?? true,
+    get() {
+      return interceptedProcessTitle;
+    },
+    set(value: string) {
+      interceptedProcessTitle = value;
+    },
+  });
   loggingState.forceConsoleToStderr = false;
   delete process.env.NODE_NO_WARNINGS;
   delete process.env.OPENCLAW_HIDE_BANNER;
@@ -86,6 +101,11 @@ beforeEach(() => {
 
 afterEach(() => {
   process.argv = originalProcessArgv;
+  if (originalProcessTitleDescriptor) {
+    Object.defineProperty(process, "title", originalProcessTitleDescriptor);
+  } else {
+    delete (process as { title?: string }).title;
+  }
   process.title = originalProcessTitle;
   loggingState.forceConsoleToStderr = originalForceStderr;
   if (originalNodeNoWarnings === undefined) {
