@@ -186,7 +186,11 @@ function detectDefaultChromiumExecutable(platform: NodeJS.Platform): BrowserExec
  * CFBundleIdentifier, as is the case with Microsoft Edge which registers as
  * "com.microsoft.edgemac" in LaunchServices but ships as "com.microsoft.Edge").
  */
-const KNOWN_BUNDLE_ID_PATHS: Partial<Record<string, string>> = {
+/** @internal — exported for test verification only */
+export const KNOWN_BUNDLE_ID_PATHS: Record<string, string> = {
+  // Edge LaunchServices IDs (what macOS returns as the default browser).
+  // These differ from the CFBundleIdentifier in Edge's own Info.plist,
+  // so both forms are listed to handle either lookup path.
   "com.microsoft.edgemac": "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
   "com.microsoft.edgemac.beta":
     "/Applications/Microsoft Edge Beta.app/Contents/MacOS/Microsoft Edge Beta",
@@ -194,6 +198,7 @@ const KNOWN_BUNDLE_ID_PATHS: Partial<Record<string, string>> = {
     "/Applications/Microsoft Edge Dev.app/Contents/MacOS/Microsoft Edge Dev",
   "com.microsoft.edgemac.canary":
     "/Applications/Microsoft Edge Canary.app/Contents/MacOS/Microsoft Edge Canary",
+  // Edge CFBundleIdentifier IDs (what the app's own Info.plist declares)
   "com.microsoft.Edge": "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
   "com.microsoft.EdgeBeta":
     "/Applications/Microsoft Edge Beta.app/Contents/MacOS/Microsoft Edge Beta",
@@ -210,9 +215,17 @@ const KNOWN_BUNDLE_ID_PATHS: Partial<Record<string, string>> = {
   "company.thebrowser.Browser": "/Applications/Arc.app/Contents/MacOS/Arc",
 };
 
+/** Matches a valid reverse-DNS bundle identifier (letters, digits, dots, hyphens). */
+const BUNDLE_ID_RE = /^[a-zA-Z0-9.\-]+$/;
+
 function detectDefaultChromiumExecutableMac(): BrowserExecutable | null {
   const bundleId = detectDefaultBrowserBundleIdMac();
   if (!bundleId || !CHROMIUM_BUNDLE_IDS.has(bundleId)) {
+    return null;
+  }
+
+  // Guard against malformed bundle IDs before interpolating into osascript.
+  if (!BUNDLE_ID_RE.test(bundleId)) {
     return null;
   }
 
@@ -247,7 +260,9 @@ function detectDefaultChromiumExecutableMac(): BrowserExecutable | null {
     return { kind, path: knownPath };
   }
 
-  // Also check user-scoped ~/Applications for the same known paths
+  // Also check user-scoped ~/Applications: rewrite the /Applications/ prefix
+  // to os.homedir()/Applications/ so we find user-local installs (e.g. via
+  // drag-and-drop into ~/Applications instead of the system-wide folder).
   const userKnownPath = knownPath?.startsWith("/Applications/")
     ? path.join(os.homedir(), "Applications", knownPath.slice("/Applications/".length))
     : null;
