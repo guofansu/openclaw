@@ -81,6 +81,7 @@ function loadTtsRuntime() {
 
 const AUDIO_PLACEHOLDER_RE = /^<media:audio>(\s*\([^)]*\))?$/i;
 const AUDIO_HEADER_RE = /^\[Audio\b/i;
+const KICKOFF_LONG_RUNNING_TOOL_NAMES = new Set(["browser", "exec", "process", "write", "edit"]);
 const normalizeMediaType = (value: string): string => value.split(";")[0]?.trim().toLowerCase();
 
 const isInboundAudioContext = (ctx: FinalizedMsgContext): boolean => {
@@ -140,6 +141,60 @@ const resolveSessionStoreLookup = (
     };
   }
 };
+
+function buildToolStartKickoffText(body: string, toolName?: string): string | undefined {
+  const normalizedToolName = typeof toolName === "string" ? toolName.trim().toLowerCase() : "";
+  if (!normalizedToolName || !KICKOFF_LONG_RUNNING_TOOL_NAMES.has(normalizedToolName)) {
+    return undefined;
+  }
+
+  const trimmedBody = body.trim();
+  const hasEnglish = /[A-Za-z]/.test(trimmedBody);
+  const hasChinese = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/u.test(trimmedBody);
+
+  if (hasEnglish || !trimmedBody) {
+    switch (normalizedToolName) {
+      case "browser":
+        return "On it — I'll open the browser first.";
+      case "exec":
+      case "process":
+        return "On it — I'll run that first.";
+      case "write":
+      case "edit":
+        return "On it — I'll update that first.";
+      default:
+        return "On it — I'll take care of that.";
+    }
+  }
+
+  if (hasChinese) {
+    switch (normalizedToolName) {
+      case "browser":
+        return "好的，我先去打开浏览器。";
+      case "exec":
+      case "process":
+        return "好的，我先执行一下。";
+      case "write":
+      case "edit":
+        return "好的，我先改一下。";
+      default:
+        return "好的，我先处理一下。";
+    }
+  }
+
+  switch (normalizedToolName) {
+    case "browser":
+      return "On it — I'll open the browser first.";
+    case "exec":
+    case "process":
+      return "On it — I'll run that first.";
+    case "write":
+    case "edit":
+      return "On it — I'll update that first.";
+    default:
+      return "On it — I'll take care of that.";
+  }
+}
 
 export type DispatchFromConfigResult = {
   queuedFinal: boolean;
@@ -531,12 +586,25 @@ export async function dispatchReplyFromConfig(params: {
       return acpDispatch;
     }
 
+    const requestBody =
+      typeof ctx.BodyForCommands === "string"
+        ? ctx.BodyForCommands
+        : typeof ctx.CommandBody === "string"
+          ? ctx.CommandBody
+          : typeof ctx.RawBody === "string"
+            ? ctx.RawBody
+            : typeof ctx.Body === "string"
+              ? ctx.Body
+              : "";
+
     // Track accumulated block text for TTS generation after streaming completes.
     // When block streaming succeeds, there's no final reply, so we need to generate
     // TTS audio separately from the accumulated block content.
     let accumulatedBlockText = "";
     let blockCount = 0;
     const { maybeApplyTtsToPayload } = await loadTtsRuntime();
+    let kickoffSent = false;
+    let visibleReplySent = false;
 
     const resolveToolDeliveryPayload = (payload: ReplyPayload): ReplyPayload | null => {
       if (
@@ -598,6 +666,7 @@ export async function dispatchReplyFromConfig(params: {
             if (!deliveryPayload) {
               return;
             }
+            visibleReplySent = true;
             if (shouldRouteToOriginating) {
               await sendPayloadAsync(deliveryPayload, undefined, false);
             } else {
@@ -632,6 +701,7 @@ export async function dispatchReplyFromConfig(params: {
               inboundAudio,
               ttsAuto: sessionTtsAuto,
             });
+            visibleReplySent = true;
             if (shouldRouteToOriginating) {
               await sendPayloadAsync(ttsPayload, context?.abortSignal, false);
             } else {
@@ -639,6 +709,24 @@ export async function dispatchReplyFromConfig(params: {
             }
           };
           return run();
+        },
+        onToolStart: async ({ name, phase }) => {
+          await params.replyOptions?.onToolStart?.({ name, phase });
+          if (phase !== "start" || kickoffSent || visibleReplySent) {
+            return;
+          }
+          const text = buildToolStartKickoffText(requestBody, name);
+          if (!text) {
+            return;
+          }
+          kickoffSent = true;
+          const payload: ReplyPayload = { text };
+          if (shouldRouteToOriginating) {
+            await sendPayloadAsync(payload, undefined, false);
+          } else {
+            dispatcher.sendBlockReply(payload);
+          }
+          visibleReplySent = true;
         },
       },
       cfg,
