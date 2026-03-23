@@ -454,6 +454,7 @@ describe("subagent announce timeout config", () => {
     expect(
       findGatewayCall((call) => call.method === "agent" && call.expectFinal === true),
     ).toBeUndefined();
+  });
 
   it("regression, defers announce when registry check throws instead of sending premature completion", async () => {
     registryCheckShouldThrow = true;
