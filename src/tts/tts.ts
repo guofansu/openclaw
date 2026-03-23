@@ -345,6 +345,71 @@ export function resolveTtsConfig(cfg: OpenClawConfig): ResolvedTtsConfig {
   };
 }
 
+function mergeTtsConfig(base: TtsConfig, override?: TtsConfig): TtsConfig {
+  if (!override) {
+    return base;
+  }
+  // Preserve override precedence even when callers mix the legacy microsoft alias
+  // and the edge alias across global and account-level config.
+  const mergedMicrosoftAlias =
+    base.microsoft || base.edge || override.microsoft || override.edge
+      ? {
+          ...base.edge,
+          ...base.microsoft,
+          ...override.edge,
+          ...override.microsoft,
+        }
+      : undefined;
+  return {
+    ...base,
+    ...override,
+    modelOverrides: {
+      ...base.modelOverrides,
+      ...override.modelOverrides,
+    },
+    ...(base.elevenlabs || override.elevenlabs
+      ? {
+          elevenlabs: {
+            ...base.elevenlabs,
+            ...override.elevenlabs,
+            voiceSettings: {
+              ...base.elevenlabs?.voiceSettings,
+              ...override.elevenlabs?.voiceSettings,
+            },
+          },
+        }
+      : {}),
+    ...(base.openai || override.openai ? { openai: { ...base.openai, ...override.openai } } : {}),
+    ...(mergedMicrosoftAlias
+      ? {
+          microsoft: mergedMicrosoftAlias,
+          edge: mergedMicrosoftAlias,
+        }
+      : {}),
+  };
+}
+
+export function resolveTtsConfigForAccount(
+  cfg: OpenClawConfig,
+  channel: string,
+  accountId: string,
+): ResolvedTtsConfig {
+  const base = cfg.messages?.tts ?? {};
+  const channelConfig = cfg.channels?.[channel] as
+    | { accounts?: Record<string, { tts?: TtsConfig }> }
+    | undefined;
+  const accountTts = channelConfig?.accounts?.[accountId]?.tts;
+  const merged = mergeTtsConfig(base, accountTts);
+  const cfgWithMerged = {
+    ...cfg,
+    messages: {
+      ...cfg.messages,
+      tts: merged,
+    },
+  };
+  return resolveTtsConfig(cfgWithMerged);
+}
+
 export function resolveTtsPrefsPath(config: ResolvedTtsConfig): string {
   if (config.prefsPath?.trim()) {
     return resolveUserPath(config.prefsPath.trim());
@@ -823,6 +888,7 @@ export async function maybeApplyTtsToPayload(params: {
   payload: ReplyPayload;
   cfg: OpenClawConfig;
   channel?: string;
+  accountId?: string;
   kind?: "tool" | "block" | "final";
   inboundAudio?: boolean;
   ttsAuto?: string;
@@ -831,7 +897,10 @@ export async function maybeApplyTtsToPayload(params: {
   if (params.payload.isCompactionNotice) {
     return params.payload;
   }
-  const config = resolveTtsConfig(params.cfg);
+  const config =
+    params.channel && params.accountId
+      ? resolveTtsConfigForAccount(params.cfg, params.channel, params.accountId)
+      : resolveTtsConfig(params.cfg);
   const prefsPath = resolveTtsPrefsPath(config);
   const autoMode = resolveTtsAutoMode({
     config,
@@ -928,9 +997,23 @@ export async function maybeApplyTtsToPayload(params: {
   }
 
   const ttsStart = Date.now();
+  const mergedTtsConfig =
+    params.channel && params.accountId
+      ? mergeTtsConfig(
+          params.cfg.messages?.tts ?? {},
+          params.cfg.channels?.[params.channel]?.accounts?.[params.accountId]?.tts,
+        )
+      : params.cfg.messages?.tts;
+  const cfgWithAccountTts = {
+    ...params.cfg,
+    messages: {
+      ...params.cfg.messages,
+      tts: mergedTtsConfig,
+    },
+  };
   const result = await textToSpeech({
     text: textForAudio,
-    cfg: params.cfg,
+    cfg: cfgWithAccountTts,
     prefsPath,
     channel: params.channel,
     overrides: directives.overrides,

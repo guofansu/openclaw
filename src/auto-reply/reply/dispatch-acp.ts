@@ -22,7 +22,6 @@ import {
   normalizeAttachments,
 } from "../../media-understanding/attachments.normalize.js";
 import { resolveAgentIdFromSessionKey } from "../../routing/session-key.js";
-import { maybeApplyTtsToPayload, resolveTtsConfig } from "../../tts/tts.js";
 import {
   isCommandEnabled,
   maybeResolveTextAlias,
@@ -40,6 +39,13 @@ type DispatchProcessedRecorder = (
     error?: string;
   },
 ) => void;
+
+let ttsRuntimePromise: Promise<typeof import("../../tts/tts.runtime.js")> | null = null;
+
+function loadTtsRuntime() {
+  ttsRuntimePromise ??= import("../../tts/tts.runtime.js");
+  return ttsRuntimePromise;
+}
 
 function resolveFirstContextText(
   ctx: FinalizedMsgContext,
@@ -314,7 +320,13 @@ export async function tryDispatchAcpReply(params: {
     });
 
     await projector.flush(true);
-    const ttsMode = resolveTtsConfig(params.cfg).mode ?? "final";
+    const { maybeApplyTtsToPayload, resolveTtsConfig, resolveTtsConfigForAccount } =
+      await loadTtsRuntime();
+    const ttsMode =
+      (params.ttsChannel && params.ctx.AccountId
+        ? resolveTtsConfigForAccount(params.cfg, params.ttsChannel, params.ctx.AccountId)
+        : resolveTtsConfig(params.cfg)
+      ).mode ?? "final";
     const accumulatedBlockText = delivery.getAccumulatedBlockText();
     if (ttsMode === "final" && delivery.getBlockCount() > 0 && accumulatedBlockText.trim()) {
       try {
@@ -322,6 +334,7 @@ export async function tryDispatchAcpReply(params: {
           payload: { text: accumulatedBlockText },
           cfg: params.cfg,
           channel: params.ttsChannel,
+          accountId: params.ctx.AccountId,
           kind: "final",
           inboundAudio: params.inboundAudio,
           ttsAuto: params.sessionTtsAuto,
