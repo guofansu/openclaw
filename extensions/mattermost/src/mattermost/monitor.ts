@@ -1409,21 +1409,18 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
     // Tracks the currently in-flight sendMessageMattermost / patchMattermostPost
     // promise so that onSettled can await it directly rather than busy-waiting.
     let patchInflight: Promise<unknown> | null = null;
+    // Awaits the in-flight preview request with a 10 s ceiling so final delivery
+    // cannot hang forever if Mattermost stalls a send/patch (P1 review feedback).
+    // 10 s is generous enough for slow links while still bounding the wait.
+    const awaitInflightBounded = (): Promise<void> => {
+      if (!patchInflight) return Promise.resolve();
+      const timeout = new Promise<void>((resolve) => setTimeout(resolve, 10_000));
+      return Promise.race([patchInflight.catch(() => {}), timeout]);
+    };
     // Latches true after the first send/edit failure to prevent the interval
     // from being re-armed by a later onPartialReply call (ID=2964357928).
     let previewSendFailed = false;
     const STREAM_PATCH_INTERVAL_MS = 200;
-    /** Maximum time (ms) to wait for an in-flight preview POST/PATCH before
-     *  proceeding with final delivery.  Prevents a stalled Mattermost request
-     *  from blocking the authoritative reply indefinitely. */
-    const PREVIEW_WAIT_TIMEOUT_MS = 5_000;
-
-    /** Await `p` but resolve after `ms` if still pending.  Never rejects. */
-    const awaitPreviewInflight = (p: Promise<unknown>): Promise<void> =>
-      Promise.race([
-        p.catch(() => {}),
-        new Promise<void>(r => setTimeout(r, PREVIEW_WAIT_TIMEOUT_MS)),
-      ]);
 
     // Edit-in-place streaming is opt-in: only activate when blockStreaming is
     // explicitly true. When the config key is absent (undefined) we leave the
@@ -1447,9 +1444,7 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
       // Await the in-flight promise directly so we never miss a late-resolving
       // POST/PATCH — the busy-wait on patchSending had a race where patchSending
       // could clear before the network request settled (ID=2965256849).
-      if (patchInflight) {
-        await awaitPreviewInflight(patchInflight);
-      }
+      await awaitInflightBounded();
       const rawText = pendingPatchText;
       if (!rawText) return;
       // Truncate to textLimit so intermediate patches never exceed the server limit.
@@ -1586,9 +1581,7 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
               // first sendMessageMattermost resolves during this window, so the orphan
               // cleanup below can capture and delete it.
               stopPatchInterval();
-              if (patchInflight) {
-                await awaitPreviewInflight(patchInflight);
-              }
+              await awaitInflightBounded();
             } else {
               // Same thread: flush pending patches normally.
               await flushPendingPatch();
@@ -1757,10 +1750,9 @@ export async function monitorMattermostProvider(opts: MonitorMattermostOpts = {}
           const client = blockStreamingClient;
           void (async () => {
             // Await the in-flight promise directly so we never miss a late-resolving
-            // POST — a 3s timeout would race on slow Mattermost links (ID=2964616785).
-            if (patchInflight) {
-              await awaitPreviewInflight(patchInflight);
-            }
+            // POST. awaitInflightBounded applies a 10 s ceiling so final delivery
+            // cannot hang forever if Mattermost stalls (P1 review feedback).
+            await awaitInflightBounded();
             patchSending = false;
             const orphanId = streamMessageId;
             streamMessageId = null;
