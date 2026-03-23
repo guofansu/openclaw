@@ -3,6 +3,7 @@ import { CHANNEL_IDS } from "../channels/registry.js";
 import { GENERATED_BASE_CONFIG_SCHEMA } from "./schema.base.generated.js";
 import type { ConfigUiHint, ConfigUiHints } from "./schema.hints.js";
 import { applySensitiveHints } from "./schema.hints.js";
+import { getConfigLabel, type ConfigLocale, resolveConfigLocale } from "./schema.labels.i18n.js";
 import { findWildcardHintMatch, schemaHasChildren } from "./schema.shared.js";
 import { applyDerivedTags } from "./schema.tags.js";
 
@@ -418,16 +419,20 @@ export function buildConfigSchema(params?: {
   plugins?: PluginUiMetadata[];
   channels?: ChannelUiMetadata[];
   cache?: boolean;
+  locale?: ConfigLocale;
 }): ConfigSchemaResponse {
   const base = buildBaseConfigSchema();
   const plugins = params?.plugins ?? [];
   const channels = params?.channels ?? [];
+  const locale = params?.locale ? resolveConfigLocale(params.locale) : undefined;
+
   if (plugins.length === 0 && channels.length === 0) {
-    return base;
+    return locale ? { ...base, uiHints: applyLocaleToHints(base.uiHints, locale) } : base;
   }
   const useCache = params?.cache !== false;
   const cacheKey = useCache ? buildMergedSchemaCacheKey({ plugins, channels }) : null;
-  if (cacheKey) {
+  if (cacheKey && !locale) {
+    // Only use cache when no locale is specified (locale-specific caching would require more keys)
     const cached = mergedSchemaCache.get(cacheKey);
     if (cached) {
       return cached;
@@ -446,15 +451,27 @@ export function buildConfigSchema(params?: {
     applySensitiveHints(mergedWithoutSensitiveHints, extensionHintKeys),
   );
   const mergedSchema = applyChannelSchemas(applyPluginSchemas(base.schema, plugins), channels);
+  const localizedHints = locale ? applyLocaleToHints(mergedHints, locale) : mergedHints;
   const merged = {
     ...base,
     schema: mergedSchema,
-    uiHints: mergedHints,
+    uiHints: localizedHints,
   };
-  if (cacheKey) {
+  if (cacheKey && !locale) {
     setMergedSchemaCache(cacheKey, merged);
   }
   return merged;
+}
+
+function applyLocaleToHints(hints: ConfigUiHints, locale: ConfigLocale): ConfigUiHints {
+  const result: ConfigUiHints = {};
+  for (const [key, hint] of Object.entries(hints)) {
+    result[key] = {
+      ...hint,
+      label: hint.label ? getConfigLabel(key, locale) : hint.label,
+    };
+  }
+  return result;
 }
 
 function normalizeLookupPath(path: string): string {

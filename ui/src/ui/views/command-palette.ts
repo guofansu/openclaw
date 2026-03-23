@@ -1,6 +1,6 @@
 import { html, nothing } from "lit";
 import { ref } from "lit/directives/ref.js";
-import { t } from "../../i18n/index.ts";
+import { t, i18n } from "../../i18n/index.ts";
 import { SLASH_COMMANDS } from "../chat/slash-commands.ts";
 import { icons, type IconName } from "../icons.ts";
 
@@ -92,6 +92,18 @@ export type CommandPaletteProps = {
   onNavigate: (tab: string) => void;
   onSlashCommand: (command: string) => void;
 };
+
+const LANGUAGE_LABELS: Record<string, string> = {
+  en: "EN",
+  "zh-CN": "中",
+  "zh-TW": "繁",
+  "pt-BR": "PT",
+  de: "DE",
+  es: "ES",
+};
+
+const SUPPORTED_LOCALES = ["en", "zh-CN", "zh-TW", "pt-BR", "de", "es"] as const;
+type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
 
 function filteredItems(query: string): PaletteItem[] {
   if (!query) {
@@ -206,16 +218,32 @@ export function renderCommandPalette(props: CommandPaletteProps) {
         @click=${(e: Event) => e.stopPropagation()}
         @keydown=${(e: KeyboardEvent) => handleKeydown(e, props)}
       >
-        <input
-          ${ref(focusInput)}
-          class="cmd-palette__input"
-          placeholder="${t("overview.palette.placeholder")}"
-          .value=${props.query}
-          @input=${(e: Event) => {
-            props.onQueryChange((e.target as HTMLInputElement).value);
-            props.onActiveIndexChange(0);
-          }}
-        />
+        <div class="cmd-palette__input-wrapper">
+          <input
+            ${ref(focusInput)}
+            class="cmd-palette__input"
+            placeholder="${t("overview.palette.placeholder")}"
+            .value=${props.query}
+            @input=${(e: Event) => {
+              props.onQueryChange((e.target as HTMLInputElement).value);
+              props.onActiveIndexChange(0);
+            }}
+          />
+          <button
+            class="cmd-palette__lang-btn"
+            @click=${(e: Event) => {
+              e.stopPropagation();
+              const currentLocale = i18n.getLocale();
+              const currentIndex = SUPPORTED_LOCALES.indexOf(currentLocale as SupportedLocale);
+              const nextIndex = (currentIndex + 1) % SUPPORTED_LOCALES.length;
+              const nextLocale = SUPPORTED_LOCALES[nextIndex];
+              void i18n.setLocale(nextLocale);
+            }}
+            title="Switch language"
+          >
+            ${LANGUAGE_LABELS[i18n.getLocale()] || "EN"}
+          </button>
+        </div>
         <div class="cmd-palette__results">
           ${
             grouped.length === 0

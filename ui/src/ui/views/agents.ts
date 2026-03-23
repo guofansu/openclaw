@@ -1,4 +1,5 @@
 import { html, nothing } from "lit";
+import { t } from "../../i18n/index.ts";
 import type {
   AgentIdentityResult,
   AgentsFilesListResult,
@@ -135,7 +136,7 @@ export function renderAgents(props: AgentsProps) {
     <div class="agents-layout">
       <section class="agents-toolbar">
         <div class="agents-toolbar-row">
-          <span class="agents-toolbar-label">Agent</span>
+          <span class="agents-toolbar-label">${t("agents.label")}</span>
           <div class="agents-control-row">
             <div class="agents-control-select">
               <select
@@ -147,7 +148,7 @@ export function renderAgents(props: AgentsProps) {
                 ${
                   agents.length === 0
                     ? html`
-                        <option value="">No agents</option>
+                        <option value="">${t("agents.noAgents")}</option>
                       `
                     : agents.map(
                         (agent) => html`
@@ -178,7 +179,7 @@ export function renderAgents(props: AgentsProps) {
                                   <button type="button" @click=${() => {
                                     void navigator.clipboard.writeText(selectedAgent.id);
                                     actionsMenuOpen = false;
-                                  }}>Copy agent ID</button>
+                                  }}>${t("agents.copyAgentId")}</button>
                                   <button
                                     type="button"
                                     ?disabled=${Boolean(defaultId && selectedAgent.id === defaultId)}
@@ -187,7 +188,7 @@ export function renderAgents(props: AgentsProps) {
                                       actionsMenuOpen = false;
                                     }}
                                   >
-                                    ${defaultId && selectedAgent.id === defaultId ? "Already default" : "Set as default"}
+                                    ${defaultId && selectedAgent.id === defaultId ? t("agents.alreadyDefault") : t("agents.setAsDefault")}
                                   </button>
                                 </div>
                               `
@@ -198,7 +199,7 @@ export function renderAgents(props: AgentsProps) {
                   : nothing
               }
               <button class="btn btn--sm agents-refresh-btn" ?disabled=${props.loading} @click=${props.onRefresh}>
-                ${props.loading ? "Loading…" : "Refresh"}
+                ${props.loading ? t("agents.loading") : t("agents.refresh")}
               </button>
             </div>
           </div>
@@ -214,8 +215,8 @@ export function renderAgents(props: AgentsProps) {
           !selectedAgent
             ? html`
                 <div class="card">
-                  <div class="card-title">Select an agent</div>
-                  <div class="card-sub">Pick an agent to inspect its workspace and tools.</div>
+                  <div class="card-title">${t("agents.selectAgent")}</div>
+                  <div class="card-sub">${t("agents.selectAgentSub")}</div>
                 </div>
               `
             : html`
@@ -356,12 +357,12 @@ function renderAgentTabs(
   counts: Record<string, number | null>,
 ) {
   const tabs: Array<{ id: AgentsPanel; label: string }> = [
-    { id: "overview", label: "Overview" },
-    { id: "files", label: "Files" },
-    { id: "tools", label: "Tools" },
-    { id: "skills", label: "Skills" },
-    { id: "channels", label: "Channels" },
-    { id: "cron", label: "Cron Jobs" },
+    { id: "overview", label: t("agents.tabs.overview") },
+    { id: "files", label: t("agents.tabs.files") },
+    { id: "tools", label: t("agents.tabs.tools") },
+    { id: "skills", label: t("agents.tabs.skills") },
+    { id: "channels", label: t("agents.tabs.channels") },
+    { id: "cron", label: t("agents.tabs.cronJobs") },
   ];
   return html`
     <div class="agent-tabs">
