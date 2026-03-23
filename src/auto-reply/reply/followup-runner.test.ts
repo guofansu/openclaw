@@ -4,19 +4,21 @@ import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadSessionStore, saveSessionStore, type SessionEntry } from "../../config/sessions.js";
 import { buildCollectPrompt } from "../../utils/queue-helpers.js";
-import {
-  clearFollowupQueue,
-  enqueueFollowupRun,
-  type FollowupRun,
-  type QueueSettings,
-} from "./queue.js";
+import type { FollowupRun, QueueSettings } from "./queue/types.js";
 import * as sessionRunAccounting from "./session-run-accounting.js";
 import { createMockFollowupRun, createMockTypingController } from "./test-helpers.js";
 
-const runEmbeddedPiAgentMock = vi.fn();
-const routeReplyMock = vi.fn();
-const isRoutableChannelMock = vi.fn();
-const applyMediaUnderstandingMock = vi.fn();
+const {
+  runEmbeddedPiAgentMock,
+  routeReplyMock,
+  isRoutableChannelMock,
+  applyMediaUnderstandingMock,
+} = vi.hoisted(() => ({
+  runEmbeddedPiAgentMock: vi.fn(),
+  routeReplyMock: vi.fn(),
+  isRoutableChannelMock: vi.fn(),
+  applyMediaUnderstandingMock: vi.fn(),
+}));
 
 vi.mock(
   "../../agents/model-fallback.js",
@@ -25,10 +27,6 @@ vi.mock(
 
 vi.mock("../../agents/pi-embedded.js", () => ({
   runEmbeddedPiAgent: (params: unknown) => runEmbeddedPiAgentMock(params),
-}));
-
-vi.mock("../../media-understanding/apply.js", () => ({
-  applyMediaUnderstanding: (params: unknown) => applyMediaUnderstandingMock(params),
 }));
 
 vi.mock("./route-reply.js", async (importOriginal) => {
@@ -40,11 +38,18 @@ vi.mock("./route-reply.js", async (importOriginal) => {
   };
 });
 
-import { createFollowupRunner } from "./followup-runner.js";
-import {
-  applyDeferredMediaToQueuedRuns,
-  buildMediaAwareQueueSummaryPrompt,
-} from "./queue/drain.js";
+// vi.mock in the forks pool does not intercept transitive ESM imports, so we
+// use vi.spyOn on the module namespace instead.  ESM live bindings read through
+// the namespace getter, so the spy propagates to followup-media.ts's import.
+const applyMod = await import("../../media-understanding/apply.js");
+vi.spyOn(applyMod, "applyMediaUnderstanding").mockImplementation((...args: unknown[]) =>
+  applyMediaUnderstandingMock(...args),
+);
+
+const { clearFollowupQueue, enqueueFollowupRun } = await import("./queue.js");
+const { createFollowupRunner } = await import("./followup-runner.js");
+const { applyDeferredMediaToQueuedRuns, buildMediaAwareQueueSummaryPrompt } =
+  await import("./queue/drain.js");
 
 const ROUTABLE_TEST_CHANNELS = new Set([
   "telegram",
