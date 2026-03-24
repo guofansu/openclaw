@@ -546,7 +546,7 @@ describe("dispatchCronDelivery — double-announce guard", () => {
     );
   });
 
-  it("does not cache direct deliveries when awareness mirroring fails", async () => {
+  it("caches direct deliveries even when awareness mirroring fails", async () => {
     mockSessionStores["/mock/main/sessions.json"] = {
       "agent:main:main": {
         sessionId: "main-main",
@@ -575,7 +575,8 @@ describe("dispatchCronDelivery — double-announce guard", () => {
     await dispatchCronDelivery(params);
     await dispatchCronDelivery(params);
 
-    expect(deliverOutboundPayloads).toHaveBeenCalledTimes(2);
-    expect(getCompletedDirectCronDeliveriesCountForTests()).toBe(0);
+    // Delivery sent once; second call hits dedup cache despite awareness failure
+    expect(deliverOutboundPayloads).toHaveBeenCalledTimes(1);
+    expect(getCompletedDirectCronDeliveriesCountForTests()).toBe(1);
   });
 });

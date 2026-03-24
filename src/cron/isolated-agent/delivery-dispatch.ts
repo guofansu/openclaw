@@ -607,18 +607,15 @@ export async function dispatchCronDelivery(
         : await runDelivery();
       delivered = deliveryResults.length > 0;
       if (delivered) {
-        let awarenessPersisted = true;
         if (awarenessMirror) {
-          awarenessPersisted = await persistCronAwarenessMirror({
+          await persistCronAwarenessMirror({
             cfg: params.cfgWithAgentDefaults,
             jobId: params.job.id,
             delivery,
             mirror: awarenessMirror,
           });
         }
-        if (awarenessPersisted) {
-          rememberCompletedDirectCronDelivery(deliveryIdempotencyKey, deliveryResults);
-        }
+        rememberCompletedDirectCronDelivery(deliveryIdempotencyKey, deliveryResults);
       }
       return null;
     } catch (err) {
