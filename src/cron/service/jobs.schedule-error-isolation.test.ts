@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CronJob, CronStoreFile } from "../types.js";
-import { recomputeNextRuns } from "./jobs.js";
+import { nextWakeAtMs, recomputeNextRuns, recomputeNextRunsForMaintenance } from "./jobs.js";
 import type { CronServiceState } from "./state.js";
 
 function createMockState(jobs: CronJob[]): CronServiceState {
@@ -28,6 +28,11 @@ function createMockState(jobs: CronJob[]): CronServiceState {
     store,
     timer: null,
     running: false,
+    op: Promise.resolve(),
+    warnedDisabled: false,
+    storeLoadedAtMs: null,
+    storeFileMtimeMs: null,
+    skipNextReloadRepairRecomputeJobIds: new Set<string>(),
   } as unknown as CronServiceState;
 }
 
@@ -200,5 +205,199 @@ describe("cron schedule error isolation", () => {
     expect(badJob.state.lastError).toContain("invalid cron schedule: expr is required");
     expect(badJob.state.lastError).not.toContain("Cannot read properties of undefined");
     expect(badJob.state.scheduleErrorCount).toBe(1);
+  });
+
+  it("treats impossible cron expressions as schedule errors", () => {
+    const badJob = createJob({
+      id: "impossible-cron",
+      name: "Impossible Cron",
+      schedule: { kind: "cron", expr: "0 0 31 2 *" },
+    });
+    const state = createMockState([badJob]);
+
+    recomputeNextRuns(state);
+
+    expect(badJob.state.nextRunAtMs).toBeUndefined();
+    expect(badJob.state.scheduleErrorCount).toBe(1);
+    expect(badJob.state.lastError).toMatch(/^schedule error:/);
+  });
+
+  it("keeps malformed every schedules on the schedule-error path", () => {
+    const badJob = createJob({
+      id: "bad-every",
+      name: "Bad Every",
+      schedule: { kind: "every", everyMs: Number.NaN },
+      state: {
+        nextRunAtMs: undefined,
+        scheduleErrorCount: 1,
+        lastError: "schedule error: previous",
+      },
+    });
+    const state = createMockState([badJob]);
+
+    recomputeNextRuns(state);
+
+    expect(badJob.state.nextRunAtMs).toBeUndefined();
+    expect(badJob.state.scheduleErrorCount).toBe(2);
+    expect(badJob.state.lastError).toContain("invalid every schedule");
+  });
+
+  it("keeps malformed at schedules on the schedule-error path", () => {
+    const badJob = createJob({
+      id: "bad-at",
+      name: "Bad At",
+      schedule: { kind: "at", at: "not-a-timestamp" },
+      state: {
+        nextRunAtMs: undefined,
+        scheduleErrorCount: 1,
+        lastError: "schedule error: previous",
+      },
+    });
+    const state = createMockState([badJob]);
+
+    recomputeNextRuns(state);
+
+    expect(badJob.state.nextRunAtMs).toBeUndefined();
+    expect(badJob.state.scheduleErrorCount).toBe(2);
+    expect(badJob.state.lastError).toContain("invalid at schedule");
+  });
+
+  it("does not increment schedule errors during read-only maintenance repair", () => {
+    const badJob = createJob({
+      id: "bad-every-read",
+      name: "Bad Every Read",
+      schedule: { kind: "every", everyMs: Number.NaN },
+      state: {
+        nextRunAtMs: undefined,
+        scheduleErrorCount: 2,
+        lastError: "schedule error: previous",
+      },
+    });
+    const state = createMockState([badJob]);
+
+    const changed = recomputeNextRunsForMaintenance(state, {
+      treatUndefinedAsScheduleError: false,
+    });
+
+    expect(changed).toBe(false);
+    expect(badJob.enabled).toBe(true);
+    expect(badJob.state.nextRunAtMs).toBeUndefined();
+    expect(badJob.state.scheduleErrorCount).toBe(2);
+    expect(badJob.state.lastError).toBe("schedule error: previous");
+  });
+
+  it("does not increment thrown cron errors during read-only maintenance repair", () => {
+    const badJob = createJob({
+      id: "bad-timezone-read",
+      name: "Bad Timezone Read",
+      schedule: { kind: "cron", expr: "0 * * * *", tz: "Invalid/Timezone" },
+      state: {
+        nextRunAtMs: undefined,
+        scheduleErrorCount: 2,
+        lastError: "schedule error: previous",
+      },
+    });
+    const state = createMockState([badJob]);
+
+    const changed = recomputeNextRunsForMaintenance(state, {
+      treatUndefinedAsScheduleError: false,
+    });
+
+    expect(changed).toBe(false);
+    expect(badJob.enabled).toBe(true);
+    expect(badJob.state.nextRunAtMs).toBeUndefined();
+    expect(badJob.state.scheduleErrorCount).toBe(2);
+    expect(badJob.state.lastError).toBe("schedule error: previous");
+  });
+
+  it("keeps polling malformed every schedules with schedule errors on a slow cadence", () => {
+    const badJob = createJob({
+      id: "bad-every-wake",
+      name: "Bad Every Wake",
+      schedule: { kind: "every", everyMs: Number.NaN },
+      state: {
+        nextRunAtMs: undefined,
+        scheduleErrorCount: 1,
+        lastError: "schedule error: previous",
+      },
+    });
+    const state = createMockState([badJob]);
+
+    expect(nextWakeAtMs(state)).toBe(Date.now() + 60_000);
+  });
+
+  it("keeps polling malformed at schedules with schedule errors on a slow cadence", () => {
+    const badJob = createJob({
+      id: "bad-at-wake",
+      name: "Bad At Wake",
+      schedule: { kind: "at", at: "not-a-timestamp" },
+      state: {
+        nextRunAtMs: undefined,
+        scheduleErrorCount: 1,
+        lastError: "schedule error: previous",
+      },
+    });
+    const state = createMockState([badJob]);
+
+    expect(nextWakeAtMs(state)).toBe(Date.now() + 60_000);
+  });
+
+  it("fast-wakes malformed fixed schedules that still need one reload-repair follow-up", () => {
+    const badJob = createJob({
+      id: "bad-at-reload-follow-up",
+      name: "Bad At Reload Follow-up",
+      schedule: { kind: "at", at: "not-a-timestamp" },
+      state: {
+        nextRunAtMs: undefined,
+        scheduleErrorCount: 1,
+        lastError: "schedule error: previous",
+      },
+    });
+    const state = createMockState([badJob]);
+    state.skipNextReloadRepairRecomputeJobIds.add(badJob.id);
+
+    expect(nextWakeAtMs(state)).toBe(Date.now() + 2_000);
+  });
+
+  it("still fast-wakes malformed cron schedules that have schedule errors", () => {
+    const badJob = createJob({
+      id: "bad-cron-wake",
+      name: "Bad Cron Wake",
+      schedule: { kind: "cron", expr: "bad cron" },
+      state: {
+        nextRunAtMs: undefined,
+        scheduleErrorCount: 1,
+        lastError: "schedule error: previous",
+      },
+    });
+    const state = createMockState([badJob]);
+
+    expect(nextWakeAtMs(state)).toBe(Date.now() + 2_000);
+  });
+
+  it("keeps the earliest wake when cron and malformed fixed schedules both need polling", () => {
+    const badCronJob = createJob({
+      id: "bad-cron-wake",
+      name: "Bad Cron Wake",
+      schedule: { kind: "cron", expr: "bad cron" },
+      state: {
+        nextRunAtMs: undefined,
+        scheduleErrorCount: 1,
+        lastError: "schedule error: previous",
+      },
+    });
+    const badAtJob = createJob({
+      id: "bad-at-wake",
+      name: "Bad At Wake",
+      schedule: { kind: "at", at: "not-a-timestamp" },
+      state: {
+        nextRunAtMs: undefined,
+        scheduleErrorCount: 1,
+        lastError: "schedule error: previous",
+      },
+    });
+    const state = createMockState([badCronJob, badAtJob]);
+
+    expect(nextWakeAtMs(state)).toBe(Date.now() + 2_000);
   });
 });
