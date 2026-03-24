@@ -32,6 +32,7 @@ import {
 } from "openclaw/plugin-sdk/status-helpers";
 import {
   listEnabledSlackAccounts,
+  listSlackAccountIds,
   resolveSlackAccount,
   resolveSlackReplyToMode,
   type ResolvedSlackAccount,
@@ -44,6 +45,11 @@ import {
   listSlackDirectoryGroupsFromConfig,
   listSlackDirectoryPeersFromConfig,
 } from "./directory-config.js";
+import {
+  isSlackExecApprovalClientEnabled,
+  resolveSlackExecApprovalTarget,
+  shouldSuppressLocalSlackExecApprovalPrompt,
+} from "./exec-approvals.js";
 import { resolveSlackGroupRequireMention, resolveSlackGroupToolPolicy } from "./group-policy.js";
 import { isSlackInteractiveRepliesEnabled } from "./interactive-replies.js";
 import { SLACK_TEXT_LIMIT } from "./limits.js";
@@ -529,6 +535,35 @@ export const slackPlugin: ChannelPlugin<ResolvedSlackAccount, SlackProbe> = crea
         };
       },
     }),
+    execApprovals: {
+      getInitiatingSurfaceState: ({ cfg, accountId }) =>
+        isSlackExecApprovalClientEnabled({ cfg, accountId })
+          ? { kind: "enabled" }
+          : { kind: "disabled" },
+      shouldSuppressLocalPrompt: ({ cfg, accountId, payload }) =>
+        shouldSuppressLocalSlackExecApprovalPrompt({ cfg, accountId, payload }),
+      hasConfiguredDmRoute: ({ cfg }) => {
+        return listEnabledSlackAccounts(cfg).some(({ accountId }) => {
+          if (!isSlackExecApprovalClientEnabled({ cfg, accountId })) {
+            return false;
+          }
+          const target = resolveSlackExecApprovalTarget({ cfg, accountId });
+          return target === "dm" || target === "both";
+        });
+      },
+      shouldSuppressForwardingFallback: ({ cfg, target, request }) => {
+        const channel = target.channel?.trim().toLowerCase();
+        if (channel !== "slack") {
+          return false;
+        }
+        const requestChannel = request.request.turnSourceChannel?.trim().toLowerCase() ?? "";
+        if (requestChannel !== "slack") {
+          return false;
+        }
+        const accountId = target.accountId?.trim() || request.request.turnSourceAccountId?.trim();
+        return isSlackExecApprovalClientEnabled({ cfg, accountId });
+      },
+    },
     gateway: {
       startAccount: async (ctx) => {
         const account = ctx.account;
