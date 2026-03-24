@@ -655,6 +655,16 @@ export async function startGatewayServer(
   const { getRuntimeSnapshot, startChannels, startChannel, stopChannel, markChannelLoggedOut } =
     channelManager;
 
+  const safeGetRuntimeSnapshot = () => {
+    let runtimeSnapshot: Awaited<ReturnType<typeof getRuntimeSnapshot>> | undefined;
+    try {
+      runtimeSnapshot = getRuntimeSnapshot();
+    } catch (err) {
+      log.warn("getRuntimeSnapshot() failed during health refresh", { error: err });
+    }
+    return runtimeSnapshot;
+  };
+
   if (!minimalTestGateway) {
     const machineDisplayName = await getMachineDisplayName();
     const discovery = await startGatewayDiscovery({
@@ -708,7 +718,9 @@ export async function startGatewayServer(
       nodeSendToAllSubscribed,
       getPresenceVersion,
       getHealthVersion,
-      refreshGatewayHealthSnapshot,
+      refreshGatewayHealthSnapshot: (opts) => {
+        return refreshGatewayHealthSnapshot({ ...opts, runtimeSnapshot: safeGetRuntimeSnapshot() });
+      },
       logHealth,
       dedupe,
       chatAbortControllers,
@@ -818,7 +830,9 @@ export async function startGatewayServer(
     execApprovalManager,
     loadGatewayModelCatalog,
     getHealthCache,
-    refreshHealthSnapshot: refreshGatewayHealthSnapshot,
+    refreshHealthSnapshot: (opts) => {
+      return refreshGatewayHealthSnapshot({ ...opts, runtimeSnapshot: safeGetRuntimeSnapshot() });
+    },
     logHealth,
     logGateway: log,
     incrementPresenceVersion,
