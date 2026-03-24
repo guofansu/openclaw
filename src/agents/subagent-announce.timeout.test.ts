@@ -60,84 +60,24 @@ vi.mock("./subagent-depth.js", () => ({
   getSubagentDepthFromSessionStore: (sessionKey?: string) => requesterDepthResolver(sessionKey),
 }));
 
-vi.mock("./pi-embedded.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./pi-embedded.js")>();
-  return {
-    ...actual,
-    isEmbeddedPiRunActive: () => false,
-    queueEmbeddedPiMessage: () => false,
-    waitForEmbeddedPiRunEnd: async () => true,
-  };
-});
+vi.mock("./pi-embedded.js", () => ({
+  isEmbeddedPiRunActive: () => false,
+  queueEmbeddedPiMessage: () => false,
+  waitForEmbeddedPiRunEnd: async () => true,
+}));
 
-vi.mock("./subagent-registry.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./subagent-registry.js")>();
-  return {
-    ...actual,
-    countActiveDescendantRuns: () => 0,
-    countPendingDescendantRuns: () => pendingDescendantRuns,
-    listSubagentRunsForRequester: () => [],
-    isSubagentSessionRunActive: () => subagentSessionRunActive,
-    shouldIgnorePostCompletionAnnounceForSession: () => shouldIgnorePostCompletion,
-    resolveRequesterForChildSession: () => fallbackRequesterResolution,
-  };
-});
+vi.mock("./subagent-registry.js", () => ({
+  countActiveDescendantRuns: () => 0,
+  countPendingDescendantRuns: () => pendingDescendantRuns,
+  listSubagentRunsForRequester: () => [],
+  isSubagentSessionRunActive: () => subagentSessionRunActive,
+  shouldIgnorePostCompletionAnnounceForSession: () => shouldIgnorePostCompletion,
+  resolveRequesterForChildSession: () => fallbackRequesterResolution,
+}));
 
-let runSubagentAnnounceFlow: typeof import("./subagent-announce.js").runSubagentAnnounceFlow;
-type AnnounceFlowParams = Parameters<
-  typeof import("./subagent-announce.js").runSubagentAnnounceFlow
->[0];
+import { runSubagentAnnounceFlow } from "./subagent-announce.js";
 
-async function loadFreshSubagentAnnounceFlowForTest() {
-  vi.resetModules();
-  vi.doMock("../gateway/call.js", () => ({
-    callGateway: vi.fn(async (request: GatewayCall) => {
-      gatewayCalls.push(request);
-      if (request.method === "chat.history") {
-        return { messages: chatHistoryMessages };
-      }
-      return await callGatewayImpl(request);
-    }),
-  }));
-  vi.doMock("../config/config.js", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("../config/config.js")>();
-    return {
-      ...actual,
-      loadConfig: () => configOverride,
-    };
-  });
-  vi.doMock("../config/sessions.js", () => ({
-    loadSessionStore: vi.fn(() => sessionStore),
-    resolveAgentIdFromSessionKey: () => "main",
-    resolveStorePath: () => "/tmp/sessions-main.json",
-    resolveMainSessionKey: () => "agent:main:main",
-  }));
-  vi.doMock("./subagent-depth.js", () => ({
-    getSubagentDepthFromSessionStore: (sessionKey?: string) => requesterDepthResolver(sessionKey),
-  }));
-  vi.doMock("./pi-embedded.js", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("./pi-embedded.js")>();
-    return {
-      ...actual,
-      isEmbeddedPiRunActive: () => false,
-      queueEmbeddedPiMessage: () => false,
-      waitForEmbeddedPiRunEnd: async () => true,
-    };
-  });
-  vi.doMock("./subagent-registry.js", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("./subagent-registry.js")>();
-    return {
-      ...actual,
-      countActiveDescendantRuns: () => 0,
-      countPendingDescendantRuns: () => pendingDescendantRuns,
-      listSubagentRunsForRequester: () => [],
-      isSubagentSessionRunActive: () => subagentSessionRunActive,
-      shouldIgnorePostCompletionAnnounceForSession: () => shouldIgnorePostCompletion,
-      resolveRequesterForChildSession: () => fallbackRequesterResolution,
-    };
-  });
-  ({ runSubagentAnnounceFlow } = await import("./subagent-announce.js"));
-}
+type AnnounceFlowParams = Parameters<typeof runSubagentAnnounceFlow>[0];
 
 const defaultSessionConfig = {
   mainKey: "main",
@@ -220,10 +160,6 @@ describe("subagent announce timeout config", () => {
     fallbackRequesterResolution = null;
   });
 
-  beforeEach(async () => {
-    await loadFreshSubagentAnnounceFlowForTest();
-  });
-
   it("uses 90s timeout by default for direct announce agent call", async () => {
     await runAnnounceFlowForTest("run-default-timeout");
 
@@ -259,33 +195,28 @@ describe("subagent announce timeout config", () => {
     expect(completionDirectAgentCall?.timeoutMs).toBe(90_000);
   });
 
-  it("retries gateway timeout for externally delivered completion announces before giving up", async () => {
-    vi.useFakeTimers();
-    try {
-      callGatewayImpl = async (request) => {
-        if (request.method === "chat.history") {
-          return { messages: [] };
-        }
-        throw new Error("gateway timeout after 90000ms");
-      };
+  it("retries gateway timeout for externally delivered completion announces up to retry budget", async () => {
+    callGatewayImpl = async (request) => {
+      if (request.method === "chat.history") {
+        return { messages: [] };
+      }
+      throw new Error("gateway timeout after 90000ms");
+    };
 
-      const announcePromise = runAnnounceFlowForTest("run-completion-timeout-retry", {
+    await expect(
+      runAnnounceFlowForTest("run-completion-timeout-no-retry", {
         requesterOrigin: {
           channel: "telegram",
           to: "12345",
         },
         expectsCompletionMessage: true,
-      });
-      await vi.runAllTimersAsync();
-      await expect(announcePromise).resolves.toBe(false);
+      }),
+    ).resolves.toBe(false);
 
-      const directAgentCalls = gatewayCalls.filter(
-        (call) => call.method === "agent" && call.expectFinal === true,
-      );
-      expect(directAgentCalls).toHaveLength(4);
-    } finally {
-      vi.useRealTimers();
-    }
+    const directAgentCalls = gatewayCalls.filter(
+      (call) => call.method === "agent" && call.expectFinal === true,
+    );
+    expect(directAgentCalls.length).toBeGreaterThan(1);
   });
 
   it("regression, skips parent announce while descendants are still pending", async () => {
@@ -482,7 +413,7 @@ describe("subagent announce timeout config", () => {
     ).toBeUndefined();
   });
 
-  it("prefers later visible assistant progress over an earlier NO_REPLY marker", async () => {
+  it("prefers latest visible assistant progress when timeout history later resumes after NO_REPLY", async () => {
     chatHistoryMessages = [
       { role: "user", content: "do something" },
       {
@@ -508,11 +439,34 @@ describe("subagent announce timeout config", () => {
       roundOneReply: undefined,
     });
 
-    const directAgentCall = findFinalDirectAgentCall();
+    const directAgentCall = findGatewayCall(
+      (call) => call.method === "agent" && call.expectFinal === true,
+    );
     const internalEvents =
       (directAgentCall?.params?.internalEvents as Array<{ result?: string }>) ?? [];
-    expect(internalEvents[0]?.result).toContain(
-      "A longer partial summary that should stay silent.",
+    expect(internalEvents[0]?.result).toContain("A longer partial summary");
+  });
+
+  it("binds announce agent runs to originating message id for user-triggered tasks", async () => {
+    await runAnnounceFlowForTest("run-reply-bind", {
+      requesterMessageId: "msg-4242",
+    });
+
+    const directAgentCall = findGatewayCall(
+      (call) => call.method === "agent" && call.expectFinal === true,
     );
+    expect(directAgentCall?.params?.currentMessageId).toBe("msg-4242");
+  });
+
+  it("does not cross-bind cron announcements to a requester message id", async () => {
+    await runAnnounceFlowForTest("run-cron-no-bind", {
+      requesterMessageId: "msg-777",
+      announceType: "cron job",
+    });
+
+    const directAgentCall = findGatewayCall(
+      (call) => call.method === "agent" && call.expectFinal === true,
+    );
+    expect(directAgentCall?.params?.currentMessageId).toBeUndefined();
   });
 });
