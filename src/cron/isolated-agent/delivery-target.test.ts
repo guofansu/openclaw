@@ -2,8 +2,19 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import type { OpenClawConfig } from "../../config/config.js";
 
 vi.mock("../../config/sessions.js", () => ({
+  canonicalizeMainSessionAlias: vi.fn(
+    (params: { cfg?: { session?: { mainKey?: string } }; agentId: string; sessionKey: string }) => {
+      const raw = params.sessionKey.trim();
+      const mainKey = params.cfg?.session?.mainKey?.trim().toLowerCase() || "main";
+      const canonical = `agent:${params.agentId}:${mainKey}`;
+      return raw === "main" || raw === canonical || raw === `agent:${params.agentId}:main`
+        ? canonical
+        : raw;
+    },
+  ),
   loadSessionStore: vi.fn().mockReturnValue({}),
-  resolveAgentMainSessionKey: vi.fn().mockReturnValue("agent:test:main"),
+  resolveAgentMainSessionKey: vi.fn(({ agentId }: { agentId: string }) => `agent:${agentId}:main`),
+  resolveMainSessionKey: vi.fn().mockReturnValue("global"),
   resolveStorePath: vi.fn().mockReturnValue("/tmp/test-store.json"),
 }));
 
@@ -75,7 +86,9 @@ const DEFAULT_TARGET = {
 type SessionStore = ReturnType<typeof loadSessionStore>;
 
 function setMainSessionEntry(entry?: SessionStore[string]) {
-  const store = entry ? ({ "agent:test:main": entry } as SessionStore) : ({} as SessionStore);
+  const store = entry
+    ? ({ [`agent:${AGENT_ID}:main`]: entry } as SessionStore)
+    : ({} as SessionStore);
   vi.mocked(loadSessionStore).mockReturnValue(store);
 }
 
@@ -312,13 +325,13 @@ describe("resolveDeliveryTarget", () => {
 
   it("uses sessionKey thread entry before main session entry", async () => {
     vi.mocked(loadSessionStore).mockReturnValue({
-      "agent:test:main": {
+      [`agent:${AGENT_ID}:main`]: {
         sessionId: "main-session",
         updatedAt: 1000,
         lastChannel: "telegram",
         lastTo: "main-chat",
       },
-      "agent:test:thread:42": {
+      [`agent:${AGENT_ID}:main:thread:42`]: {
         sessionId: "thread-session",
         updatedAt: 2000,
         lastChannel: "telegram",
@@ -328,7 +341,7 @@ describe("resolveDeliveryTarget", () => {
 
     const result = await resolveDeliveryTarget(makeCfg({ bindings: [] }), AGENT_ID, {
       channel: "last",
-      sessionKey: "agent:test:thread:42",
+      sessionKey: `agent:${AGENT_ID}:main:thread:42`,
       to: undefined,
     });
 

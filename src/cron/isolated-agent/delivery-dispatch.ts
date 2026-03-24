@@ -3,6 +3,15 @@ import { SILENT_REPLY_TOKEN } from "../../auto-reply/tokens.js";
 import type { ReplyPayload } from "../../auto-reply/types.js";
 import { createOutboundSendDeps, type CliDeps } from "../../cli/outbound-send-deps.js";
 import type { OpenClawConfig } from "../../config/config.js";
+import {
+  appendAssistantMessageToSessionTranscript,
+  canonicalizeMainSessionAlias,
+  loadSessionStore,
+  resolveAgentMainSessionKey,
+  resolveMainSessionKey,
+  resolveStorePath,
+  updateLastRoute,
+} from "../../config/sessions.js";
 import { callGateway } from "../../gateway/call.js";
 import { sleepWithAbort } from "../../infra/backoff.js";
 import {
@@ -12,10 +21,13 @@ import {
 import { resolveAgentOutboundIdentity } from "../../infra/outbound/identity.js";
 import { buildOutboundSessionContext } from "../../infra/outbound/session-context.js";
 import { logWarn } from "../../logger.js";
+import { isCronSessionKey } from "../../routing/session-key.js";
+import { deliveryContextFromSession } from "../../utils/delivery-context.js";
 import type { CronJob, CronRunTelemetry } from "../types.js";
 import type { DeliveryTargetResolution } from "./delivery-target.js";
 import { pickSummaryFromOutput } from "./helpers.js";
 import type { RunCronAgentTurnResult } from "./run.js";
+import { resolveCronRoutedSessionKey, resolveCronSessionStoreAgentId } from "./session-key.js";
 import {
   expectsSubagentFollowup,
   isLikelyInterimCronMessage,
@@ -78,6 +90,7 @@ type DispatchCronDeliveryParams = {
   deps: CliDeps;
   job: CronJob;
   agentId: string;
+  routedSessionKey?: string;
   agentSessionKey: string;
   runSessionId: string;
   runStartedAt: number;
@@ -216,7 +229,8 @@ function getCompletedDirectCronDelivery(
 }
 
 function buildDirectCronDeliveryIdempotencyKey(params: {
-  runSessionId: string;
+  jobId: string;
+  runStartedAt: number;
   delivery: SuccessfulDeliveryTarget;
 }): string {
   const threadId =
@@ -225,7 +239,172 @@ function buildDirectCronDeliveryIdempotencyKey(params: {
       : String(params.delivery.threadId);
   const accountId = params.delivery.accountId?.trim() ?? "";
   const normalizedTo = normalizeDeliveryTarget(params.delivery.channel, params.delivery.to);
-  return `cron-direct-delivery:v1:${params.runSessionId}:${params.delivery.channel}:${accountId}:${normalizedTo}:${threadId}`;
+  return `cron-direct-delivery:v2:${params.jobId}:${params.runStartedAt}:${params.delivery.channel}:${accountId}:${normalizedTo}:${threadId}`;
+}
+
+function buildCronAwarenessIdempotencyKey(params: {
+  deliveryIdempotencyKey: string;
+  sessionKey: string;
+}): string {
+  return `cron-awareness:v2:${params.deliveryIdempotencyKey}:${params.sessionKey}`;
+}
+
+function collectDeliveryMirrorMediaUrls(payloads: readonly ReplyPayload[]): string[] | undefined {
+  const urls = payloads.flatMap((payload) => {
+    const mediaUrls = payload.mediaUrls?.map((url) => url.trim()).filter(Boolean) ?? [];
+    if (mediaUrls.length > 0) {
+      return mediaUrls;
+    }
+    const mediaUrl = payload.mediaUrl?.trim();
+    return mediaUrl ? [mediaUrl] : [];
+  });
+  if (urls.length === 0) {
+    return undefined;
+  }
+  return [...new Set(urls)];
+}
+
+function resolveCronAwarenessMainSessionKey(params: {
+  cfg: OpenClawConfig;
+  agentId: string;
+}): string {
+  return params.cfg.session?.scope === "global"
+    ? resolveMainSessionKey(params.cfg)
+    : resolveAgentMainSessionKey({ cfg: params.cfg, agentId: params.agentId });
+}
+
+function resolveCronAwarenessSessionKey(params: {
+  cfg: OpenClawConfig;
+  agentId: string;
+  sessionKey: string;
+}): string {
+  const requestedSessionKey = params.sessionKey.trim();
+  const requestedStoreKey = requestedSessionKey
+    ? resolveCronRoutedSessionKey({
+        cfg: params.cfg,
+        sessionKey: requestedSessionKey,
+        agentId: params.agentId,
+      })
+    : undefined;
+  const canonicalRequestedKey =
+    requestedStoreKey &&
+    !(
+      requestedStoreKey.toLowerCase() === "global" ||
+      requestedStoreKey.toLowerCase().startsWith("global:")
+    )
+      ? canonicalizeMainSessionAlias({
+          cfg: params.cfg,
+          agentId: params.agentId,
+          sessionKey: requestedStoreKey,
+        })
+      : requestedStoreKey;
+  if (canonicalRequestedKey && !isCronSessionKey(canonicalRequestedKey)) {
+    const storePath = resolveStorePath(params.cfg.session?.store, {
+      agentId: resolveCronSessionStoreAgentId({
+        cfg: params.cfg,
+        agentId: params.agentId,
+        sessionKey: canonicalRequestedKey,
+      }),
+    });
+    const entry = loadSessionStore(storePath)[canonicalRequestedKey];
+    if (
+      typeof entry?.sessionId === "string" &&
+      entry.sessionId.trim() &&
+      deliveryContextFromSession(entry)
+    ) {
+      return canonicalRequestedKey;
+    }
+  }
+  return resolveCronAwarenessMainSessionKey(params);
+}
+
+function resolveCronAwarenessMirror(params: {
+  cfg: OpenClawConfig;
+  agentId: string;
+  sessionKey: string;
+  deliveryIdempotencyKey: string;
+  payloads: readonly ReplyPayload[];
+  outputText?: string;
+  synthesizedText?: string;
+}):
+  | {
+      sessionKey: string;
+      agentId: string;
+      text?: string;
+      mediaUrls?: string[];
+      idempotencyKey: string;
+    }
+  | undefined {
+  const text = params.outputText?.trim() || params.synthesizedText?.trim() || undefined;
+  const mediaUrls = collectDeliveryMirrorMediaUrls(params.payloads);
+  if (!text && !mediaUrls) {
+    return undefined;
+  }
+
+  const awarenessSessionKey = resolveCronAwarenessSessionKey({
+    cfg: params.cfg,
+    agentId: params.agentId,
+    sessionKey: params.sessionKey,
+  });
+  return {
+    sessionKey: awarenessSessionKey,
+    agentId: resolveCronSessionStoreAgentId({
+      cfg: params.cfg,
+      agentId: params.agentId,
+      sessionKey: awarenessSessionKey,
+    }),
+    text,
+    mediaUrls,
+    idempotencyKey: buildCronAwarenessIdempotencyKey({
+      deliveryIdempotencyKey: params.deliveryIdempotencyKey,
+      sessionKey: awarenessSessionKey,
+    }),
+  };
+}
+
+async function persistCronAwarenessMirror(params: {
+  cfg: OpenClawConfig;
+  jobId: string;
+  delivery: SuccessfulDeliveryTarget;
+  mirror: {
+    sessionKey: string;
+    agentId: string;
+    text?: string;
+    mediaUrls?: string[];
+    idempotencyKey: string;
+  };
+}): Promise<boolean> {
+  try {
+    const storePath = resolveStorePath(params.cfg.session?.store, {
+      agentId: params.mirror.agentId,
+    });
+    await updateLastRoute({
+      storePath,
+      sessionKey: params.mirror.sessionKey,
+      channel: params.delivery.channel,
+      to: params.delivery.to,
+      accountId: params.delivery.accountId,
+      threadId: params.delivery.threadId,
+    });
+    const appended = await appendAssistantMessageToSessionTranscript({
+      agentId: params.mirror.agentId,
+      storePath,
+      sessionKey: params.mirror.sessionKey,
+      text: params.mirror.text,
+      mediaUrls: params.mirror.mediaUrls,
+      idempotencyKey: params.mirror.idempotencyKey,
+    });
+    if (!appended.ok) {
+      logWarn(
+        `[cron:${params.jobId}] failed to mirror delivered output into awareness transcript: ${appended.reason}`,
+      );
+      return false;
+    }
+    return true;
+  } catch (err) {
+    logWarn(`[cron:${params.jobId}] failed to persist awareness transcript mirror: ${String(err)}`);
+    return false;
+  }
 }
 
 export function resetCompletedDirectCronDeliveriesForTests() {
@@ -327,7 +506,8 @@ export async function dispatchCronDelivery(
   ): Promise<RunCronAgentTurnResult | null> => {
     const identity = resolveAgentOutboundIdentity(params.cfgWithAgentDefaults, params.agentId);
     const deliveryIdempotencyKey = buildDirectCronDeliveryIdempotencyKey({
-      runSessionId: params.runSessionId,
+      jobId: params.job.id,
+      runStartedAt: params.runStartedAt,
       delivery,
     });
     try {
@@ -389,6 +569,15 @@ export async function dispatchCronDelivery(
         agentId: params.agentId,
         sessionKey: params.agentSessionKey,
       });
+      const awarenessMirror = resolveCronAwarenessMirror({
+        cfg: params.cfgWithAgentDefaults,
+        agentId: params.agentId,
+        sessionKey: params.routedSessionKey ?? params.agentSessionKey,
+        deliveryIdempotencyKey,
+        payloads: payloadsForDelivery,
+        outputText,
+        synthesizedText,
+      });
       const runDelivery = async () =>
         await deliverOutboundPayloads({
           cfg: params.cfgWithAgentDefaults,
@@ -418,6 +607,14 @@ export async function dispatchCronDelivery(
         : await runDelivery();
       delivered = deliveryResults.length > 0;
       if (delivered) {
+        if (awarenessMirror) {
+          await persistCronAwarenessMirror({
+            cfg: params.cfgWithAgentDefaults,
+            jobId: params.job.id,
+            delivery,
+            mirror: awarenessMirror,
+          });
+        }
         rememberCompletedDirectCronDelivery(deliveryIdempotencyKey, deliveryResults);
       }
       return null;

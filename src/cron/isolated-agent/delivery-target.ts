@@ -2,8 +2,10 @@ import { resolveWhatsAppAccount } from "../../../extensions/whatsapp/api.js";
 import type { ChannelId } from "../../channels/plugins/types.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import {
+  canonicalizeMainSessionAlias,
   loadSessionStore,
   resolveAgentMainSessionKey,
+  resolveMainSessionKey,
   resolveStorePath,
 } from "../../config/sessions.js";
 import { resolveMessageChannelSelection } from "../../infra/outbound/channel-selection.js";
@@ -17,6 +19,8 @@ import { readChannelAllowFromStoreSync } from "../../pairing/pairing-store.js";
 import { normalizeWhatsAppTarget } from "../../plugin-sdk/whatsapp-shared.js";
 import { buildChannelAccountBindings } from "../../routing/bindings.js";
 import { normalizeAccountId, normalizeAgentId } from "../../routing/session-key.js";
+import { deliveryContextFromSession } from "../../utils/delivery-context.js";
+import { resolveCronRoutedSessionKey, resolveCronSessionStoreAgentId } from "./session-key.js";
 
 export type DeliveryTargetResolution =
   | {
@@ -53,15 +57,46 @@ export async function resolveDeliveryTarget(
   const allowMismatchedLastTo = requestedChannel === "last";
 
   const sessionCfg = cfg.session;
-  const mainSessionKey = resolveAgentMainSessionKey({ cfg, agentId });
-  const storePath = resolveStorePath(sessionCfg?.store, { agentId });
+  const requestedSessionKeyRaw = jobPayload.sessionKey?.trim();
+  const requestedSessionStoreKey = requestedSessionKeyRaw
+    ? resolveCronRoutedSessionKey({
+        cfg,
+        sessionKey: requestedSessionKeyRaw,
+        agentId,
+      })
+    : undefined;
+  const threadSessionKey =
+    requestedSessionStoreKey &&
+    !(
+      requestedSessionStoreKey.toLowerCase() === "global" ||
+      requestedSessionStoreKey.toLowerCase().startsWith("global:")
+    )
+      ? canonicalizeMainSessionAlias({
+          cfg,
+          agentId,
+          sessionKey: requestedSessionStoreKey,
+        })
+      : requestedSessionStoreKey;
+  const mainSessionKey =
+    sessionCfg?.scope === "global"
+      ? resolveMainSessionKey(cfg)
+      : resolveAgentMainSessionKey({ cfg, agentId });
+  const storePath = resolveStorePath(sessionCfg?.store, {
+    agentId: resolveCronSessionStoreAgentId({
+      cfg,
+      agentId,
+      sessionKey: threadSessionKey ?? mainSessionKey,
+    }),
+  });
   const store = loadSessionStore(storePath);
 
   // Look up thread-specific session first (e.g. agent:main:main:thread:1234),
   // then fall back to the main session entry.
-  const threadSessionKey = jobPayload.sessionKey?.trim();
   const threadEntry = threadSessionKey ? store[threadSessionKey] : undefined;
-  const main = threadEntry ?? store[mainSessionKey];
+  const main =
+    (deliveryContextFromSession(threadEntry) ? threadEntry : undefined) ??
+    store[mainSessionKey] ??
+    threadEntry;
 
   const preliminary = resolveSessionDeliveryTarget({
     entry: main,
