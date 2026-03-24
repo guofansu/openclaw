@@ -305,6 +305,7 @@ export type AppViewState = {
     streamMode: boolean;
     overviewShowGatewayToken: boolean;
     overviewShowGatewayPassword: boolean;
+    vncConfigDirty: boolean;
     overviewLogLines: string[];
     overviewLogCursor: number;
     client: GatewayBrowserClient | null;
@@ -371,4 +372,11 @@ export type AppViewState = {
     handleOpenSidebar: (content: string) => void;
     handleCloseSidebar: () => void;
     handleSplitRatioChange: (ratio: number) => void;
+    showClawComputer: boolean;
+    toggleClawComputer: () => void;
+    clawComputerWidth: number;
+    activeClawTool: string;
+    activeImageUrl: string | null;
+    setClawComputerWidth: (width: number) => void;
+    setActiveClawTool: (tool: string) => void;
   };
