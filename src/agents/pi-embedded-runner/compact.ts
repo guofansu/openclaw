@@ -77,8 +77,10 @@ import {
 } from "../session-write-lock.js";
 import { detectRuntimeShell } from "../shell-utils.js";
 import {
-  applySkillEnvOverrides,
-  applySkillEnvOverridesFromSnapshot,
+  applySkillEnvOverridesFromSnapshotWithResult,
+  applySkillEnvOverridesWithResult,
+  collectAllowedSensitiveKeysFromSkillEntries,
+  collectAllowedSensitiveKeysFromSkillSnapshot,
   resolveSkillsPromptForRun,
   type SkillSnapshot,
 } from "../skills.js";
@@ -102,7 +104,7 @@ import { buildModelAliasLines, resolveModelAsync } from "./model.js";
 import { buildEmbeddedSandboxInfo } from "./sandbox-info.js";
 import { prewarmSessionFile, trackSessionManagerAccess } from "./session-manager-cache.js";
 import { truncateSessionAfterCompaction } from "./session-truncation.js";
-import { resolveEmbeddedRunSkillEntries } from "./skills-runtime.js";
+import { resolveEmbeddedRunSkillEntries, syncCurrentSkillEnvToSandbox } from "./skills-runtime.js";
 import {
   applySystemPromptOverrideToSession,
   buildEmbeddedSystemPrompt,
@@ -722,11 +724,22 @@ export async function compactEmbeddedPiSessionDirect(
   }
 
   await fs.mkdir(resolvedWorkspace, { recursive: true });
+
+  const allowedSensitiveKeys = params.skillsSnapshot
+    ? collectAllowedSensitiveKeysFromSkillSnapshot(params.skillsSnapshot)
+    : collectAllowedSensitiveKeysFromSkillEntries(
+        resolveEmbeddedRunSkillEntries({
+          workspaceDir: resolvedWorkspace,
+          config: params.config,
+        }).skillEntries,
+      );
+
   const sandboxSessionKey = params.sessionKey?.trim() || params.sessionId;
   const sandbox = await resolveSandboxContext({
     config: params.config,
     sessionKey: sandboxSessionKey,
     workspaceDir: resolvedWorkspace,
+    allowedSensitiveKeys,
   });
   const effectiveWorkspace = sandbox?.enabled
     ? sandbox.workspaceAccess === "rw"
@@ -747,15 +760,20 @@ export async function compactEmbeddedPiSessionDirect(
       config: params.config,
       skillsSnapshot: params.skillsSnapshot,
     });
-    restoreSkillEnv = params.skillsSnapshot
-      ? applySkillEnvOverridesFromSnapshot({
+    const skillEnvOverrides = params.skillsSnapshot
+      ? applySkillEnvOverridesFromSnapshotWithResult({
           snapshot: params.skillsSnapshot,
           config: params.config,
         })
-      : applySkillEnvOverrides({
+      : applySkillEnvOverridesWithResult({
           skills: skillEntries ?? [],
           config: params.config,
         });
+    restoreSkillEnv = skillEnvOverrides.restore;
+    syncCurrentSkillEnvToSandbox({
+      sandbox,
+      envKeys: skillEnvOverrides.injectedKeys,
+    });
     const skillsPrompt = resolveSkillsPromptForRun({
       skillsSnapshot: params.skillsSnapshot,
       entries: shouldLoadSkillEntries ? skillEntries : undefined,
