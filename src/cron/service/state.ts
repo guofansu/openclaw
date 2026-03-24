@@ -39,6 +39,9 @@ export type CronServiceDeps = {
   nowMs?: () => number;
   log: Logger;
   storePath: string;
+  /** OC home directory — used to resolve relative script paths. Explicit is preferred over
+   *  inferring from storePath, which breaks when cron.store is set to a custom path. */
+  ocHomeDir?: string;
   cronEnabled: boolean;
   /** CronConfig for session retention settings. */
   cronConfig?: CronConfig;
@@ -103,6 +106,15 @@ export type CronServiceDeps = {
     } & CronRunOutcome &
       CronRunTelemetry
   >;
+  /**
+   * Announce script output text to the job's configured delivery channel.
+   * Only called when job.payload.kind === "script" && job.payload.deliver === true.
+   * Optional — if not provided, script output delivery silently no-ops.
+   */
+  announceScriptOutput?: (params: {
+    job: CronJob;
+    text: string;
+  }) => Promise<{ delivered: boolean; deliveryAttempted: boolean }>;
   sendCronFailureAlert?: (params: {
     job: CronJob;
     text: string;

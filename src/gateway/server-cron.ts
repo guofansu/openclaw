@@ -29,6 +29,7 @@ import { enqueueSystemEvent } from "../infra/system-events.js";
 import { getChildLogger } from "../logging.js";
 import { normalizeAgentId, toAgentStoreSessionKey } from "../routing/session-key.js";
 import { defaultRuntime } from "../runtime.js";
+import { CONFIG_DIR } from "../utils.js";
 
 export type GatewayCronState = {
   cron: CronService;
@@ -230,6 +231,7 @@ export function buildGatewayCronService(params: {
 
   const cron = new CronService({
     storePath,
+    ocHomeDir: CONFIG_DIR,
     cronEnabled,
     cronConfig: params.cfg.cron,
     defaultAgentId,
@@ -301,6 +303,44 @@ export function buildGatewayCronService(params: {
         sessionKey,
         lane: "cron",
       });
+    },
+    announceScriptOutput: async ({ job, text }) => {
+      const delivery = job.delivery;
+      if (!delivery || delivery.mode !== "announce") {
+        return { delivered: false, deliveryAttempted: false };
+      }
+      const { agentId, cfg: runtimeConfig } = resolveCronAgent(job.agentId);
+      const channel = delivery.channel ?? "last";
+      const target = await resolveDeliveryTarget(runtimeConfig, agentId, {
+        channel,
+        to: delivery.to,
+        accountId: delivery.accountId,
+      });
+      if (!target.ok) {
+        cronLogger.warn(
+          { jobId: job.id, err: String(target.error) },
+          "cron: script delivery target resolution failed",
+        );
+        return { delivered: false, deliveryAttempted: true };
+      }
+      try {
+        await deliverOutboundPayloads({
+          cfg: runtimeConfig,
+          channel: target.channel,
+          to: target.to,
+          accountId: target.accountId,
+          threadId: target.threadId,
+          payloads: [{ text }],
+          deps: createOutboundSendDeps(params.deps),
+        });
+        return { delivered: true, deliveryAttempted: true };
+      } catch (err) {
+        cronLogger.error(
+          { jobId: job.id, err: String(err) },
+          "cron: script output delivery send failed",
+        );
+        return { delivered: false, deliveryAttempted: true };
+      }
     },
     sendCronFailureAlert: async ({ job, text, channel, to, mode, accountId }) => {
       const { agentId, cfg: runtimeConfig } = resolveCronAgent(job.agentId);

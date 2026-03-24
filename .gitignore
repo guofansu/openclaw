@@ -100,7 +100,10 @@ USER.md
 !.agent/workflows/
 /local/
 package-lock.json
-.claude/
+.claude/*
+!.claude/CLAUDE.md
+.agents/
+.agents
 .agent/
 skills-lock.json
 
@@ -137,3 +140,4 @@ docs/superpowers
 
 # Deprecated changelog fragment workflow
 changelog/fragments/
+dist-runtime/

@@ -1,5 +1,6 @@
 import type { FailoverReason } from "../agents/pi-embedded-helpers.js";
 import type { ChannelId } from "../channels/plugins/types.js";
+import type { CronJobHooksConfig } from "../config/types.cron.js";
 import type { HookExternalContentSource } from "../security/external-content.js";
 import type { CronJobBase } from "./types-shared.js";
 
@@ -79,9 +80,31 @@ export type CronFailureAlert = {
   accountId?: string;
 };
 
-export type CronPayload = { kind: "systemEvent"; text: string } | CronAgentTurnPayload;
+export type CronScriptPayload = {
+  kind: "script";
+  /** Executable path (resolved via resolveUserPath; ~ and relative paths supported). */
+  command: string;
+  args?: string[];
+  /** Extra environment variables merged on top of process.env for the child process. */
+  env?: Record<string, string>;
+  /** Working directory for the child process (resolved via resolveUserPath). */
+  cwd?: string;
+  /** Timeout in seconds; overrides job-level timeoutSeconds when set. */
+  timeoutSeconds?: number;
+  /** Route stdout through the delivery pipeline (same semantics as agentTurn deliver). */
+  deliver?: boolean;
+};
 
-export type CronPayloadPatch = { kind: "systemEvent"; text?: string } | CronAgentTurnPayloadPatch;
+export type CronPayload =
+  | { kind: "systemEvent"; text: string }
+  | CronAgentTurnPayload
+  | CronScriptPayload;
+
+export type CronPayloadPatch =
+  | { kind: "systemEvent"; text?: string }
+  | CronAgentTurnPayloadPatch
+  // Require the discriminant so runtime patch routing can switch on kind reliably.
+  | ({ kind: "script" } & Partial<Omit<CronScriptPayload, "kind">>);
 
 type CronAgentTurnPayloadFields = {
   message: string;
@@ -144,6 +167,8 @@ export type CronJob = CronJobBase<
   CronFailureAlert | false
 > & {
   state: CronJobState;
+  /** Per-job lifecycle hook overrides. */
+  hooks?: CronJobHooksConfig;
 };
 
 export type CronStoreFile = {

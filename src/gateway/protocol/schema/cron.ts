@@ -1,6 +1,33 @@
 import { Type, type TSchema } from "@sinclair/typebox";
 import { NonEmptyString } from "./primitives.js";
 
+const CronScriptPayloadSchema = Type.Object(
+  {
+    kind: Type.Literal("script"),
+    command: NonEmptyString,
+    args: Type.Optional(Type.Array(Type.String())),
+    env: Type.Optional(Type.Record(Type.String(), Type.String())),
+    cwd: Type.Optional(Type.String()),
+    timeoutSeconds: Type.Optional(Type.Integer({ minimum: 0 })),
+    deliver: Type.Optional(Type.Boolean()),
+  },
+  { additionalProperties: false },
+);
+
+// Patch variant: command is optional so partial updates preserve existing fields.
+const CronScriptPayloadPatchSchema = Type.Object(
+  {
+    kind: Type.Literal("script"),
+    command: Type.Optional(NonEmptyString),
+    args: Type.Optional(Type.Array(Type.String())),
+    env: Type.Optional(Type.Record(Type.String(), Type.String())),
+    cwd: Type.Optional(Type.String()),
+    timeoutSeconds: Type.Optional(Type.Integer({ minimum: 0 })),
+    deliver: Type.Optional(Type.Boolean()),
+  },
+  { additionalProperties: false },
+);
+
 function cronAgentTurnPayloadSchema(params: { message: TSchema }) {
   return Type.Object(
     {
@@ -139,6 +166,7 @@ export const CronPayloadSchema = Type.Union([
     { additionalProperties: false },
   ),
   cronAgentTurnPayloadSchema({ message: NonEmptyString }),
+  CronScriptPayloadSchema,
 ]);
 
 export const CronPayloadPatchSchema = Type.Union([
@@ -150,6 +178,7 @@ export const CronPayloadPatchSchema = Type.Union([
     { additionalProperties: false },
   ),
   cronAgentTurnPayloadSchema({ message: Type.Optional(NonEmptyString) }),
+  CronScriptPayloadPatchSchema,
 ]);
 
 export const CronFailureAlertSchema = Type.Object(
@@ -262,6 +291,27 @@ export const CronJobSchema = Type.Object(
     delivery: Type.Optional(CronDeliverySchema),
     failureAlert: Type.Optional(Type.Union([Type.Literal(false), CronFailureAlertSchema])),
     state: CronJobStateSchema,
+    hooks: Type.Optional(
+      Type.Object(
+        {
+          beforeRun: Type.Optional(Type.Array(Type.String())),
+          afterComplete: Type.Optional(Type.Array(Type.String())),
+          onFailure: Type.Optional(Type.Array(Type.String())),
+          afterRun: Type.Optional(Type.Array(Type.String())),
+          skipGlobal: Type.Optional(
+            Type.Array(
+              Type.Union([
+                Type.Literal("beforeRun"),
+                Type.Literal("afterComplete"),
+                Type.Literal("onFailure"),
+                Type.Literal("afterRun"),
+              ]),
+            ),
+          ),
+        },
+        { additionalProperties: false },
+      ),
+    ),
   },
   { additionalProperties: false },
 );
