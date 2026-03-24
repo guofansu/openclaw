@@ -271,18 +271,19 @@ type SlackChannelListResponse = {
 };
 
 export async function listSlackChannels(
-  opts: SlackActionClientOpts & { types?: string } = {},
+  opts: SlackActionClientOpts & { types?: string; limit?: number } = {},
 ): Promise<SlackChannelListResponse> {
   const client = await getClient(opts);
   const channels: SlackChannelListResponse["channels"] = [];
   const types = opts.types ?? "public_channel,private_channel,mpim,im";
+  const maxChannels = opts.limit ?? 500;
   let cursor: string | undefined;
 
   do {
     const res = (await client.conversations.list({
       types,
       exclude_archived: false,
-      limit: 1000,
+      limit: 200,
       cursor,
     })) as SlackChannelListResponse;
     if (Array.isArray(res.channels)) {
@@ -290,25 +291,28 @@ export async function listSlackChannels(
     }
     const next = res.response_metadata?.next_cursor?.trim();
     cursor = next ? next : undefined;
-  } while (cursor);
+  } while (cursor && channels.length < maxChannels);
 
-  return { channels };
+  return { channels: channels.slice(0, maxChannels) };
 }
 
 type SlackSearchMessagesResponse = {
   ok?: boolean;
-  messages?: Array<{
-    type?: string;
-    ts?: string;
-    text?: string;
-    user?: string;
-    username?: string;
-    channel?: {
-      id?: string;
-      name?: string;
-    };
-  }>;
-  total?: number;
+  messages?: {
+    matches?: Array<{
+      type?: string;
+      ts?: string;
+      text?: string;
+      user?: string;
+      username?: string;
+      channel?: {
+        id?: string;
+        name?: string;
+      };
+    }>;
+    total?: number;
+    pagination?: { total_count?: number };
+  };
   error?: string;
 };
 
@@ -317,7 +321,7 @@ export async function searchSlackMessages(
   opts: SlackActionClientOpts & { limit?: number } = {},
 ): Promise<SlackSearchMessagesResponse> {
   const client = await getClient(opts);
-  const limit = opts.limit ?? 20;
+  const limit = Math.min(opts.limit ?? 20, 100);
   const result = (await client.search.messages({
     query,
     count: limit,
