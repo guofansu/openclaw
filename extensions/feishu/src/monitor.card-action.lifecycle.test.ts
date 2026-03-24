@@ -265,7 +265,9 @@ describe("Feishu card-action lifecycle", () => {
                   params.onError?.(err, [item]);
                 }
               },
-              flushKey: async () => {},
+              flushKey: async () => false,
+              flushAll: async () => 0,
+              unregister: () => {},
             }),
           },
           text: {
