@@ -205,6 +205,7 @@ export type HookAgentPayload = {
   agentId?: string;
   idempotencyKey?: string;
   wakeMode: "now" | "next-heartbeat";
+  sessionTarget?: "main" | "isolated" | "current" | `session:${string}`;
   sessionKey?: string;
   deliver: boolean;
   channel: HookMessageChannel;
