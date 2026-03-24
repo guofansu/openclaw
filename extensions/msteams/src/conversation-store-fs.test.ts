@@ -122,4 +122,104 @@ describe("msteams conversation store (fs)", () => {
     expect(retrieved).not.toBeNull();
     expect(retrieved!.timezone).toBe("Europe/London");
   });
+
+  it("findByUserId prefers personal conversation over group/channel (#51947)", async () => {
+    const stateDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "openclaw-msteams-store-"));
+    const store = createMSTeamsConversationStoreFs({
+      env: { ...process.env, OPENCLAW_STATE_DIR: stateDir },
+      ttlMs: 60_000,
+    });
+
+    const baseRef: StoredConversationReference = {
+      channelId: "msteams",
+      serviceUrl: "https://service.example.com",
+      user: { id: "u1", aadObjectId: "aad1" },
+    };
+
+    // Group conversation stored first
+    await store.upsert("19:group@thread.tacv2", {
+      ...baseRef,
+      conversation: { id: "19:group@thread.tacv2", conversationType: "groupChat" },
+    });
+
+    // Personal DM stored second
+    await store.upsert("a:1dm_personal", {
+      ...baseRef,
+      conversation: { id: "a:1dm_personal", conversationType: "personal" },
+    });
+
+    // Channel conversation stored third
+    await store.upsert("19:channel@thread.tacv2", {
+      ...baseRef,
+      conversation: { id: "19:channel@thread.tacv2", conversationType: "channel" },
+    });
+
+    const found = await store.findByUserId("aad1");
+    expect(found).not.toBeNull();
+    expect(found!.conversationId).toBe("a:1dm_personal");
+    expect(found!.reference.conversation?.conversationType).toBe("personal");
+  });
+
+  it("findByUserId falls back to most recent entry when no personal conversation exists", async () => {
+    const stateDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "openclaw-msteams-store-"));
+    const store = createMSTeamsConversationStoreFs({
+      env: { ...process.env, OPENCLAW_STATE_DIR: stateDir },
+      ttlMs: 60_000,
+    });
+
+    const baseRef: StoredConversationReference = {
+      channelId: "msteams",
+      serviceUrl: "https://service.example.com",
+      user: { id: "u2", aadObjectId: "aad2" },
+    };
+
+    // Older group conversation
+    await store.upsert("19:group-old@thread.tacv2", {
+      ...baseRef,
+      conversation: { id: "19:group-old@thread.tacv2", conversationType: "groupChat" },
+    });
+
+    // Small delay to ensure different lastSeenAt timestamps
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Newer group conversation
+    await store.upsert("19:group-new@thread.tacv2", {
+      ...baseRef,
+      conversation: { id: "19:group-new@thread.tacv2", conversationType: "groupChat" },
+    });
+
+    const found = await store.findByUserId("aad2");
+    expect(found).not.toBeNull();
+    // Should return the most recently seen entry
+    expect(found!.conversationId).toBe("19:group-new@thread.tacv2");
+  });
+
+  it("findByUserId matches personal conversation type case-insensitively", async () => {
+    const stateDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "openclaw-msteams-store-"));
+    const store = createMSTeamsConversationStoreFs({
+      env: { ...process.env, OPENCLAW_STATE_DIR: stateDir },
+      ttlMs: 60_000,
+    });
+
+    const baseRef: StoredConversationReference = {
+      channelId: "msteams",
+      serviceUrl: "https://service.example.com",
+      user: { id: "u3", aadObjectId: "aad3" },
+    };
+
+    await store.upsert("19:group@thread.tacv2", {
+      ...baseRef,
+      conversation: { id: "19:group@thread.tacv2", conversationType: "groupChat" },
+    });
+
+    // Upstream may return "Personal" with capital P
+    await store.upsert("a:1dm_casetest", {
+      ...baseRef,
+      conversation: { id: "a:1dm_casetest", conversationType: "Personal" },
+    });
+
+    const found = await store.findByUserId("aad3");
+    expect(found).not.toBeNull();
+    expect(found!.conversationId).toBe("a:1dm_casetest");
+  });
 });
