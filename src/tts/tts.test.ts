@@ -70,6 +70,11 @@ vi.mock("../agents/custom-api-registry.js", () => ({
   ensureCustomApiRegistered: vi.fn(),
 }));
 
+vi.mock("./providers.js", () => ({
+  buildTtsProviderRegistryAsync: vi.fn(async () => new Map()),
+  getTtsProvider: vi.fn(),
+}));
+
 const { _test, resolveTtsConfig, maybeApplyTtsToPayload, getTtsProvider } = tts;
 
 const {
@@ -868,6 +873,90 @@ describe("tts", () => {
           }
         });
       }
+    });
+  });
+
+  describe("resolveTtsApiKey for custom plugin providers", () => {
+    it("looks up apiKey from models.providers via normalized lookup", async () => {
+      const { _test } = await import("./tts.js");
+      const { resolveTtsApiKey } = _test;
+
+      const cfg = {
+        agents: { defaults: { model: { primary: "openai/gpt-4o-mini" } } },
+        models: {
+          providers: {
+            "CUSTOM-TTS": {
+              baseUrl: "https://api.example.com",
+              apiKey: "secret-key-from-config",
+              models: [],
+            },
+          },
+        },
+      } as OpenClawConfig;
+
+      const config = resolveTtsConfig({
+        agents: { defaults: { model: { primary: "openai/gpt-4o-mini" } } },
+        messages: { tts: {} },
+      });
+
+      const apiKey = resolveTtsApiKey(config, cfg, "custom-tts");
+      expect(apiKey).toBe("secret-key-from-config");
+    });
+
+    it("normalizes provider ID when looking up from models.providers", async () => {
+      const { _test } = await import("./tts.js");
+      const { resolveTtsApiKey } = _test;
+
+      const cfg = {
+        agents: { defaults: { model: { primary: "openai/gpt-4o-mini" } } },
+        models: {
+          providers: {
+            "Custom-TTS": {
+              baseUrl: "https://api.example.com",
+              apiKey: "my-api-key",
+              models: [],
+            },
+          },
+        },
+      } as OpenClawConfig;
+
+      const config = resolveTtsConfig({
+        agents: { defaults: { model: { primary: "openai/gpt-4o-mini" } } },
+        messages: { tts: {} },
+      });
+
+      const apiKey = resolveTtsApiKey(config, cfg, "custom-tts");
+      expect(apiKey).toBe("my-api-key");
+    });
+
+    it("returns undefined for unknown provider", async () => {
+      const { _test } = await import("./tts.js");
+      const { resolveTtsApiKey } = _test;
+
+      const config = resolveTtsConfig({
+        agents: { defaults: { model: { primary: "openai/gpt-4o-mini" } } },
+        messages: { tts: {} },
+      });
+
+      const apiKey = resolveTtsApiKey(config, undefined, "unknown-provider");
+      expect(apiKey).toBeUndefined();
+    });
+
+    it("returns openai apiKey from resolved config", async () => {
+      const { _test } = await import("./tts.js");
+      const { resolveTtsApiKey } = _test;
+
+      const config = resolveTtsConfig({
+        agents: { defaults: { model: { primary: "openai/gpt-4o-mini" } } },
+        messages: {
+          tts: {
+            openai: { apiKey: "direct-config-key" },
+          },
+        },
+      });
+
+      const apiKey = resolveTtsApiKey(config, undefined, "openai");
+      expect(apiKey).toBe("direct-config-key");
     });
   });
 });

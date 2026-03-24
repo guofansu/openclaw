@@ -31,6 +31,7 @@ import {
   normalizeAttachments,
   selectAttachments,
 } from "./attachments.js";
+import { runWithConcurrency } from "./concurrency.js";
 import {
   AUTO_AUDIO_KEY_PROVIDERS,
   AUTO_IMAGE_KEY_PROVIDERS,
@@ -45,7 +46,7 @@ import {
   getMediaUnderstandingProvider,
   normalizeMediaProviderId,
 } from "./provider-registry.js";
-import { resolveModelEntries, resolveScopeDecision } from "./resolve.js";
+import { resolveConcurrency, resolveModelEntries, resolveScopeDecision } from "./resolve.js";
 import {
   buildModelDecision,
   formatDecisionSummary,
@@ -375,6 +376,36 @@ async function resolveKeyEntry(params: {
     return { type: "provider" as const, provider: providerId, model };
   };
 
+  // Helper to check all plugin providers in registry for a given capability
+  // Used as fallback after AUTO_*_PROVIDERS have been exhausted
+  // Only considers plugin providers (not built-ins from AUTO_* lists)
+  const checkAllPluginProviders = async (
+    cap: MediaUnderstandingCapability,
+    builtinIds: Set<string>,
+  ): Promise<MediaUnderstandingModelConfig | null> => {
+    for (const [providerId, provider] of providerRegistry) {
+      // Skip built-in providers (handled by AUTO_* lists)
+      if (builtinIds.has(providerId.toLowerCase())) {
+        continue;
+      }
+      const hasCapability =
+        cap === "audio"
+          ? !!provider.transcribeAudio
+          : cap === "image"
+            ? !!provider.describeImage
+            : cap === "video"
+              ? !!provider.describeVideo
+              : false;
+      if (!hasCapability) {
+        continue;
+      }
+      // Skip auth check for plugin providers - they may be keyless
+      const model = cap === "image" ? DEFAULT_IMAGE_MODELS[providerId] : undefined;
+      return { type: "provider" as const, provider: providerId, model };
+    }
+    return null;
+  };
+
   if (capability === "image") {
     const activeProvider = params.activeModel?.provider?.trim();
     if (activeProvider) {
@@ -390,7 +421,10 @@ async function resolveKeyEntry(params: {
         return entry;
       }
     }
-    return null;
+    return await checkAllPluginProviders(
+      "image",
+      new Set(AUTO_IMAGE_KEY_PROVIDERS.map((p) => p.toLowerCase())),
+    );
   }
 
   if (capability === "video") {
@@ -407,7 +441,10 @@ async function resolveKeyEntry(params: {
         return entry;
       }
     }
-    return null;
+    return await checkAllPluginProviders(
+      "video",
+      new Set(AUTO_VIDEO_KEY_PROVIDERS.map((p) => p.toLowerCase())),
+    );
   }
 
   const activeProvider = params.activeModel?.provider?.trim();
@@ -423,7 +460,10 @@ async function resolveKeyEntry(params: {
       return entry;
     }
   }
-  return null;
+  return await checkAllPluginProviders(
+    "audio",
+    new Set(AUTO_AUDIO_KEY_PROVIDERS.map((p) => p.toLowerCase())),
+  );
 }
 
 function resolveImageModelFromAgentDefaults(cfg: OpenClawConfig): MediaUnderstandingModelConfig[] {
@@ -773,8 +813,12 @@ export async function runCapability(params: {
 
   const outputs: MediaUnderstandingOutput[] = [];
   const attachmentDecisions: MediaUnderstandingDecision["attachments"] = [];
-  for (const attachment of selected) {
-    const { output, attempts } = await runAttachmentEntries({
+  type AttachmentResult = {
+    output: MediaUnderstandingOutput | null;
+    attempts: MediaUnderstandingModelDecision[];
+  };
+  const tasks: Array<() => Promise<AttachmentResult>> = selected.map((attachment) => async () => {
+    return runAttachmentEntries({
       capability,
       cfg,
       ctx,
@@ -785,6 +829,11 @@ export async function runCapability(params: {
       entries: resolvedEntries,
       config,
     });
+  });
+  const results = await runWithConcurrency(tasks, resolveConcurrency(cfg));
+  for (let i = 0; i < selected.length; i++) {
+    const { output, attempts } = results[i];
+    const attachment = selected[i];
     if (output) {
       outputs.push(output);
     }
