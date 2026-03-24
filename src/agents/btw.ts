@@ -264,7 +264,10 @@ export async function runBtwSideQuestion(
     profileId: authProfileId,
     agentDir: params.agentDir,
   });
-  const apiKey = requireApiKey(apiKeyInfo, model.provider);
+  const apiKey =
+    apiKeyInfo.apiKey || apiKeyInfo.mode !== "aws-sdk"
+      ? requireApiKey(apiKeyInfo, model.provider)
+      : undefined;
 
   const chunker =
     params.opts?.onBlockReply && params.blockReplyChunking
