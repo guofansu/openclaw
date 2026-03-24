@@ -492,9 +492,9 @@ export async function spawnAcpDirect(
     !requestThreadBinding &&
     Boolean(parentSessionKey) &&
     !requesterHasThreadContext &&
-    // Subagent orchestrators with heartbeat relay use the optimised path;
-    // all other sessions (including main) always get the relay.
-    (!requesterIsSubagentSession ||
+    // Subagent orchestrators (including legacy subagent:* keys) use the
+    // heartbeat-gated path; all other sessions (including main) always get the relay.
+    (!isSubagentSessionKey(parentSessionKey) ||
       (!requesterHasActiveSubagentBinding &&
         requesterHeartbeatEnabled &&
         requesterHeartbeatRelayRouteUsable));
