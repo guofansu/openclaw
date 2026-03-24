@@ -12,6 +12,7 @@ export type HookMappingResolved = {
   wakeMode?: "now" | "next-heartbeat";
   name?: string;
   agentId?: string;
+  sessionTarget?: "main" | "isolated" | "current" | `session:${string}`;
   sessionKey?: string;
   messageTemplate?: string;
   textTemplate?: string;
@@ -49,6 +50,7 @@ export type HookAction =
       name?: string;
       agentId?: string;
       wakeMode: "now" | "next-heartbeat";
+      sessionTarget?: "main" | "isolated" | "current" | `session:${string}`;
       sessionKey?: string;
       deliver?: boolean;
       allowUnsafeExternalContent?: boolean;
@@ -260,6 +262,7 @@ function buildActionFromMapping(
       name: renderOptional(mapping.name, ctx),
       agentId: mapping.agentId,
       wakeMode: mapping.wakeMode ?? "now",
+      sessionTarget: mapping.sessionTarget,
       sessionKey: renderOptional(mapping.sessionKey, ctx),
       deliver: mapping.deliver,
       allowUnsafeExternalContent: mapping.allowUnsafeExternalContent,
