@@ -8,15 +8,143 @@ import type { ReplyPayload } from "openclaw/plugin-sdk/reply-runtime";
 import { logVerbose, shouldLogVerbose } from "openclaw/plugin-sdk/runtime-env";
 import { convertMarkdownTables } from "openclaw/plugin-sdk/text-runtime";
 import { markdownToWhatsApp } from "openclaw/plugin-sdk/text-runtime";
-import { sleep } from "openclaw/plugin-sdk/text-runtime";
 import { loadWebMedia } from "../media.js";
-import { newConnectionId } from "../reconnect.js";
+import {
+  DEFAULT_RECONNECT_POLICY,
+  newConnectionId,
+  sleepWithAbort,
+  type ReconnectPolicy,
+} from "../reconnect.js";
 import { formatError } from "../session.js";
 import { whatsappOutboundLog } from "./loggers.js";
 import type { WebInboundMsg } from "./types.js";
 import { elide } from "./util.js";
 
 const REASONING_PREFIX = "reasoning:";
+type RetryStrategy = {
+  maxAttempts: number;
+  baseMs: number;
+  factor: number;
+  maxMs?: number;
+};
+
+const STANDARD_RETRY: RetryStrategy = { maxAttempts: 3, baseMs: 500, factor: 1 };
+const MIN_DISCONNECT_RETRY_BUDGET_MS = 62_000;
+const MIN_DISCONNECT_BASE_MS = 2_000;
+
+function mergeAbortSignals(
+  a?: AbortSignal,
+  b?: AbortSignal,
+): { signal?: AbortSignal; dispose: () => void } {
+  if (!a && !b) {
+    return { signal: undefined, dispose: () => {} };
+  }
+  if (!a) {
+    return { signal: b, dispose: () => {} };
+  }
+  if (!b) {
+    return { signal: a, dispose: () => {} };
+  }
+  const controller = new AbortController();
+  const abortFrom = (source: AbortSignal) => {
+    if (!controller.signal.aborted) {
+      controller.abort(source.reason);
+    }
+  };
+  if (a.aborted) {
+    abortFrom(a);
+    return { signal: controller.signal, dispose: () => {} };
+  }
+  if (b.aborted) {
+    abortFrom(b);
+    return { signal: controller.signal, dispose: () => {} };
+  }
+  const onAbortA = () => abortFrom(a);
+  const onAbortB = () => abortFrom(b);
+  a.addEventListener("abort", onAbortA, { once: true });
+  b.addEventListener("abort", onAbortB, { once: true });
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      a.removeEventListener("abort", onAbortA);
+      b.removeEventListener("abort", onAbortB);
+    },
+  };
+}
+
+function resolveReconnectPolicy(msg: WebInboundMsg): ReconnectPolicy {
+  const initialMs = Math.max(
+    250,
+    msg.disconnectRetryPolicy?.initialMs ?? DEFAULT_RECONNECT_POLICY.initialMs,
+  );
+  const maxMs = Math.max(
+    initialMs,
+    msg.disconnectRetryPolicy?.maxMs ?? DEFAULT_RECONNECT_POLICY.maxMs,
+  );
+  const factor = Math.min(
+    10,
+    Math.max(1.1, msg.disconnectRetryPolicy?.factor ?? DEFAULT_RECONNECT_POLICY.factor),
+  );
+  const jitter = Math.min(
+    1,
+    Math.max(0, msg.disconnectRetryPolicy?.jitter ?? DEFAULT_RECONNECT_POLICY.jitter),
+  );
+  const maxAttempts = Math.max(
+    0,
+    Math.floor(msg.disconnectRetryPolicy?.maxAttempts ?? DEFAULT_RECONNECT_POLICY.maxAttempts),
+  );
+  return { initialMs, maxMs, factor, jitter, maxAttempts };
+}
+
+function computeReconnectDelayCeiling(policy: ReconnectPolicy, attempt: number): number {
+  const baseDelayMs = policy.initialMs * policy.factor ** Math.max(attempt - 1, 0);
+  const withJitterCeilingMs = baseDelayMs * (1 + policy.jitter);
+  return Math.min(policy.maxMs, Math.round(withJitterCeilingMs));
+}
+
+function resolveReconnectSleepAttempts(policy: ReconnectPolicy): number {
+  if (policy.maxAttempts > 0) {
+    return Math.max(0, policy.maxAttempts - 1);
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
+function resolveDisconnectRetryStrategy(msg: WebInboundMsg): RetryStrategy {
+  const reconnectPolicy = resolveReconnectPolicy(msg);
+  const baseMs = Math.max(MIN_DISCONNECT_BASE_MS, reconnectPolicy.initialMs);
+  const maxMs = Math.max(baseMs, reconnectPolicy.maxMs);
+  const factor = Math.max(1.1, reconnectPolicy.factor);
+  const reconnectSleepAttempts = resolveReconnectSleepAttempts(reconnectPolicy);
+  if (!Number.isFinite(reconnectSleepAttempts)) {
+    return {
+      maxAttempts: Number.POSITIVE_INFINITY,
+      baseMs,
+      factor,
+      maxMs,
+    };
+  }
+  let retryBudgetMs = 0;
+  for (let attempt = 1; attempt <= reconnectSleepAttempts; attempt++) {
+    retryBudgetMs += computeReconnectDelayCeiling(reconnectPolicy, attempt);
+  }
+  retryBudgetMs = Math.max(MIN_DISCONNECT_RETRY_BUDGET_MS, retryBudgetMs);
+
+  let sleepBudgetMs = 0;
+  let sleepCount = 0;
+  let backoffMs = baseMs;
+  while (sleepBudgetMs < retryBudgetMs) {
+    sleepBudgetMs += backoffMs;
+    sleepCount += 1;
+    backoffMs = Math.min(maxMs, Math.round(backoffMs * factor));
+  }
+
+  return {
+    maxAttempts: 2 + sleepCount,
+    baseMs,
+    factor,
+    maxMs,
+  };
+}
 
 function shouldSuppressReasoningReply(payload: ReplyPayload): boolean {
   if (payload.isReasoning === true) {
@@ -58,24 +186,77 @@ export async function deliverWebReply(params: {
   const textChunks = chunkMarkdownTextWithMode(convertedText, textLimit, chunkMode);
   const mediaList = resolveOutboundMediaUrls(replyResult);
 
-  const sendWithRetry = async (fn: () => Promise<unknown>, label: string, maxAttempts = 3) => {
+  // Standard retry: 3 attempts with short linear backoff.
+  // If disconnect-class errors appear, escalate to a reconnect-aware retry
+  // window sized from the active reconnect policy.
+  const STANDARD = STANDARD_RETRY;
+  const DISCONNECT = resolveDisconnectRetryStrategy(msg);
+
+  const sendWithRetry = async (fn: () => Promise<unknown>, label: string) => {
     let lastErr: unknown;
+    let strategy = STANDARD;
+    let maxAttempts = strategy.maxAttempts;
+    let disconnectSleepAttempt = 0;
+
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         return await fn();
       } catch (err) {
         lastErr = err;
         const errText = formatError(err);
-        const isLast = attempt === maxAttempts;
-        const shouldRetry = /closed|reset|timed\s*out|disconnect/i.test(errText);
-        if (!shouldRetry || isLast) {
+        const isDisconnect = /closed|reset|timed\s*out|disconnect|no active socket/i.test(errText);
+        const isReconnectGap = /no active socket|reconnection in progress/i.test(errText);
+        const useDisconnectWindow = isReconnectGap || msg.disconnectRetryWindowActive?.() === true;
+        if (isReconnectGap && msg.shouldRetryDisconnect?.() === false) {
           throw err;
         }
-        const backoffMs = 500 * attempt;
+        const shouldPromoteDisconnectRetries = strategy === STANDARD && useDisconnectWindow;
+        const latePromotion = shouldPromoteDisconnectRetries && attempt > 1;
+        if (latePromotion) {
+          strategy = DISCONNECT;
+          maxAttempts = DISCONNECT.maxAttempts;
+          disconnectSleepAttempt = 0;
+        }
+        const isLast = attempt >= maxAttempts;
+        if (!isDisconnect || isLast) {
+          throw err;
+        }
+
+        const backoffMs =
+          strategy.factor === 1
+            ? strategy.baseMs * attempt
+            : Math.min(
+                strategy.maxMs ?? Number.POSITIVE_INFINITY,
+                Math.round(strategy.baseMs * Math.pow(strategy.factor, disconnectSleepAttempt)),
+              );
+
+        if (strategy === DISCONNECT) {
+          disconnectSleepAttempt += 1;
+        }
+
+        if (shouldPromoteDisconnectRetries && !latePromotion) {
+          strategy = DISCONNECT;
+          maxAttempts = DISCONNECT.maxAttempts;
+        }
+
         logVerbose(
-          `Retrying ${label} to ${msg.from} after failure (${attempt}/${maxAttempts - 1}) in ${backoffMs}ms: ${errText}`,
+          `Retrying ${label} to ${msg.from} after failure (${attempt}/${maxAttempts}) in ${backoffMs}ms: ${errText}`,
         );
-        await sleep(backoffMs);
+        const wakeSignal = msg.disconnectRetryWakeSignal?.();
+        const mergedSleepAbort = mergeAbortSignals(msg.disconnectRetryAbortSignal, wakeSignal);
+        try {
+          await sleepWithAbort(backoffMs, mergedSleepAbort.signal);
+        } catch (sleepErr) {
+          if (msg.disconnectRetryAbortSignal?.aborted || msg.shouldRetryDisconnect?.() === false) {
+            throw err;
+          }
+          if (wakeSignal?.aborted) {
+            continue;
+          }
+          throw sleepErr;
+        } finally {
+          mergedSleepAbort.dispose();
+        }
       }
     }
     throw lastErr;
@@ -206,12 +387,12 @@ export async function deliverWebReply(params: {
         return;
       }
       whatsappOutboundLog.warn(`Media skipped; sent text-only to ${msg.from}`);
-      await msg.reply(fallbackText);
+      await sendWithRetry(() => msg.reply(fallbackText), "text:fallback");
     },
   });
 
   // Remaining text chunks after media
   for (const chunk of remainingText) {
-    await msg.reply(chunk);
+    await sendWithRetry(() => msg.reply(chunk), "text:remaining");
   }
 }
