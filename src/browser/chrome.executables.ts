@@ -187,7 +187,7 @@ function detectDefaultChromiumExecutable(platform: NodeJS.Platform): BrowserExec
  * "com.microsoft.edgemac" in LaunchServices but ships as "com.microsoft.Edge").
  */
 /** @internal — exported for test verification only */
-export const KNOWN_BUNDLE_ID_PATHS: Record<string, string> = {
+export const KNOWN_BUNDLE_ID_PATHS: Partial<Record<string, string>> = {
   // Edge LaunchServices IDs (what macOS returns as the default browser).
   // These differ from the CFBundleIdentifier in Edge's own Info.plist,
   // so both forms are listed to handle either lookup path.
