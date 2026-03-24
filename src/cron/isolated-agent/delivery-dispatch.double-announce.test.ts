@@ -14,6 +14,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // --- Module mocks (must be hoisted before imports) ---
 
+const mockSessionStores: Record<string, Record<string, unknown>> = {};
+
+vi.mock("../../config/sessions.js", () => ({
+  appendAssistantMessageToSessionTranscript: vi.fn(async () => ({
+    ok: true,
+    sessionFile: "x",
+    messageId: "m-1",
+  })),
+  canonicalizeMainSessionAlias: vi.fn(
+    (params: { cfg?: { session?: { mainKey?: string } }; agentId: string; sessionKey: string }) => {
+      const raw = params.sessionKey.trim();
+      const mainKey = params.cfg?.session?.mainKey?.trim().toLowerCase() || "main";
+      const canonical = `agent:${params.agentId}:${mainKey}`;
+      return raw === "main" || raw === canonical || raw === `agent:${params.agentId}:main`
+        ? canonical
+        : raw;
+    },
+  ),
+  loadSessionStore: vi.fn((storePath: string) => mockSessionStores[storePath] ?? {}),
+  resolveAgentMainSessionKey: vi.fn(({ agentId }: { agentId: string }) => `agent:${agentId}:main`),
+  resolveMainSessionKey: vi.fn(() => "global"),
+  resolveStorePath: vi.fn(
+    (_store: unknown, opts?: { agentId?: string }) =>
+      `/mock/${opts?.agentId?.trim().toLowerCase() || "main"}/sessions.json`,
+  ),
+  updateLastRoute: vi.fn(async () => undefined),
+}));
+
 vi.mock("../../agents/subagent-registry.js", () => ({
   countActiveDescendantRuns: vi.fn().mockReturnValue(0),
 }));
@@ -47,6 +75,10 @@ vi.mock("./subagent-followup.js", () => ({
 
 // Import after mocks
 import { countActiveDescendantRuns } from "../../agents/subagent-registry.js";
+import {
+  appendAssistantMessageToSessionTranscript,
+  updateLastRoute,
+} from "../../config/sessions.js";
 import { deliverOutboundPayloads } from "../../infra/outbound/deliver.js";
 import { shouldEnqueueCronMainSummary } from "../heartbeat-policy.js";
 import {
@@ -135,6 +167,9 @@ describe("dispatchCronDelivery — double-announce guard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     resetCompletedDirectCronDeliveriesForTests();
+    for (const key of Object.keys(mockSessionStores)) {
+      delete mockSessionStores[key];
+    }
     vi.mocked(countActiveDescendantRuns).mockReturnValue(0);
     vi.mocked(expectsSubagentFollowup).mockReturnValue(false);
     vi.mocked(isLikelyInterimCronMessage).mockReturnValue(false);
@@ -366,6 +401,8 @@ describe("dispatchCronDelivery — double-announce guard", () => {
         synthesizedText: `Replay-safe cron update ${i}.`,
         runSessionId: `run-${i}`,
       });
+      params.runStartedAt = i + 1;
+      params.runEndedAt = i + 1;
       const state = await dispatchCronDelivery(params);
       expect(state.delivered).toBe(true);
     }
@@ -466,5 +503,46 @@ describe("dispatchCronDelivery — double-announce guard", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("keeps awareness mirroring scoped to the running agent when routed session key is foreign-qualified", async () => {
+    mockSessionStores["/mock/ops/sessions.json"] = {
+      "agent:ops:main": {
+        sessionId: "ops-main",
+        updatedAt: 1,
+      },
+    };
+    mockSessionStores["/mock/main/sessions.json"] = {
+      "agent:main:main": {
+        sessionId: "main-main",
+        updatedAt: 1,
+      },
+    };
+    vi.mocked(deliverOutboundPayloads).mockResolvedValue([{ ok: true } as never]);
+
+    await dispatchCronDelivery({
+      ...makeBaseParams({ synthesizedText: "ops digest" }),
+      cfg: { session: { store: "/mock/{agentId}/sessions.json", mainKey: "main" } } as never,
+      cfgWithAgentDefaults: {
+        session: { store: "/mock/{agentId}/sessions.json", mainKey: "main" },
+      } as never,
+      agentId: "ops",
+      agentSessionKey: "agent:ops:cron:test",
+      routedSessionKey: "agent:main:main",
+    });
+
+    expect(updateLastRoute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        storePath: "/mock/ops/sessions.json",
+        sessionKey: "agent:ops:main",
+      }),
+    );
+    expect(appendAssistantMessageToSessionTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: "ops",
+        storePath: "/mock/ops/sessions.json",
+        sessionKey: "agent:ops:main",
+      }),
+    );
   });
 });

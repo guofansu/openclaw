@@ -8,11 +8,29 @@ let resolveDeliveryTarget: typeof import("./isolated-agent/delivery-target.js").
 beforeEach(async () => {
   vi.resetModules();
   vi.doMock("../config/sessions.js", () => ({
+    canonicalizeMainSessionAlias: vi.fn(
+      (params: {
+        cfg?: { session?: { mainKey?: string } };
+        agentId: string;
+        sessionKey: string;
+      }) => {
+        const raw = params.sessionKey.trim();
+        const mainKey = params.cfg?.session?.mainKey?.trim().toLowerCase() || "main";
+        const canonical = `agent:${params.agentId}:${mainKey}`;
+        return raw === "main" || raw === canonical || raw === `agent:${params.agentId}:main`
+          ? canonical
+          : raw;
+      },
+    ),
     loadSessionStore: vi.fn((storePath: string) => mockStore[storePath] ?? {}),
     resolveAgentMainSessionKey: vi.fn(
       ({ agentId }: { agentId: string }) => `agent:${agentId}:main`,
     ),
-    resolveStorePath: vi.fn((_store: unknown, _opts: unknown) => "/mock/store.json"),
+    resolveMainSessionKey: vi.fn(() => "global"),
+    resolveStorePath: vi.fn(
+      (_store: unknown, opts?: { agentId?: string }) =>
+        `/mock/${opts?.agentId?.trim().toLowerCase() || "main"}/store.json`,
+    ),
   }));
   vi.doMock("../infra/outbound/channel-selection.js", () => ({
     resolveMessageChannelSelection: vi.fn(async () => ({ channel: "telegram" })),
@@ -54,7 +72,7 @@ describe("resolveDeliveryTarget thread session lookup", () => {
   const cfg: OpenClawConfig = {};
 
   it("uses thread session entry when sessionKey is provided and entry exists", async () => {
-    mockStore["/mock/store.json"] = {
+    mockStore["/mock/main/store.json"] = {
       "agent:main:main": {
         sessionId: "s1",
         updatedAt: 1,
@@ -81,7 +99,7 @@ describe("resolveDeliveryTarget thread session lookup", () => {
   });
 
   it("falls back to main session when sessionKey entry does not exist", async () => {
-    mockStore["/mock/store.json"] = {
+    mockStore["/mock/main/store.json"] = {
       "agent:main:main": {
         sessionId: "s1",
         updatedAt: 1,
@@ -101,7 +119,7 @@ describe("resolveDeliveryTarget thread session lookup", () => {
   });
 
   it("falls back to main session when no sessionKey is provided", async () => {
-    mockStore["/mock/store.json"] = {
+    mockStore["/mock/main/store.json"] = {
       "agent:main:main": {
         sessionId: "s1",
         updatedAt: 1,
@@ -119,7 +137,7 @@ describe("resolveDeliveryTarget thread session lookup", () => {
   });
 
   it("preserves threadId from :topic: in delivery.to on first run (no session history)", async () => {
-    mockStore["/mock/store.json"] = {};
+    mockStore["/mock/main/store.json"] = {};
 
     const result = await resolveDeliveryTarget(cfg, "main", {
       channel: "telegram",
@@ -132,7 +150,7 @@ describe("resolveDeliveryTarget thread session lookup", () => {
   });
 
   it("explicit accountId overrides session lastAccountId", async () => {
-    mockStore["/mock/store.json"] = {
+    mockStore["/mock/main/store.json"] = {
       "agent:main:main": {
         sessionId: "s1",
         updatedAt: 1,
@@ -153,7 +171,7 @@ describe("resolveDeliveryTarget thread session lookup", () => {
   });
 
   it("preserves threadId from :topic: when lastTo differs", async () => {
-    mockStore["/mock/store.json"] = {
+    mockStore["/mock/main/store.json"] = {
       "agent:main:main": {
         sessionId: "s1",
         updatedAt: 1,
@@ -169,5 +187,72 @@ describe("resolveDeliveryTarget thread session lookup", () => {
 
     expect(result.to).toBe("63448508");
     expect(result.threadId).toBe(1008013);
+  });
+
+  it("keeps agent-qualified session keys scoped to the running agent store", async () => {
+    mockStore["/mock/main/store.json"] = {
+      "agent:main:main": {
+        sessionId: "main-s1",
+        updatedAt: 1,
+        lastChannel: "telegram",
+        lastTo: "main-chat",
+      },
+    };
+    mockStore["/mock/ops/store.json"] = {
+      "agent:ops:main": {
+        sessionId: "ops-s1",
+        updatedAt: 2,
+        lastChannel: "telegram",
+        lastTo: "ops-chat",
+      },
+    };
+
+    const result = await resolveDeliveryTarget(
+      {
+        bindings: [
+          { agentId: "main", match: { channel: "telegram", accountId: "acct-main" } },
+          { agentId: "ops", match: { channel: "telegram", accountId: "acct-ops" } },
+        ],
+      } as OpenClawConfig,
+      "ops",
+      {
+        channel: "last",
+        sessionKey: "agent:main:main",
+      },
+    );
+
+    expect(result.to).toBe("ops-chat");
+    expect(result.accountId).toBe("acct-ops");
+  });
+
+  it("preserves global thread session keys under global session scope", async () => {
+    mockStore["/mock/main/store.json"] = {
+      global: {
+        sessionId: "global-main",
+        updatedAt: 1,
+        lastChannel: "telegram",
+        lastTo: "-100111",
+      },
+      "global:thread:42": {
+        sessionId: "global-thread",
+        updatedAt: 2,
+        lastChannel: "telegram",
+        lastTo: "-100222",
+        lastThreadId: 42,
+      },
+    };
+
+    const result = await resolveDeliveryTarget(
+      { session: { scope: "global" } } as OpenClawConfig,
+      "main",
+      {
+        channel: "last",
+        sessionKey: "global:thread:42",
+      },
+    );
+
+    expect(result.to).toBe("-100222");
+    expect(result.threadId).toBe(42);
+    expect(result.channel).toBe("telegram");
   });
 });
