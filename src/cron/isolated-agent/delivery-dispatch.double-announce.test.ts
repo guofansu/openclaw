@@ -545,4 +545,37 @@ describe("dispatchCronDelivery — double-announce guard", () => {
       }),
     );
   });
+
+  it("does not cache direct deliveries when awareness mirroring fails", async () => {
+    mockSessionStores["/mock/main/sessions.json"] = {
+      "agent:main:main": {
+        sessionId: "main-main",
+        updatedAt: 1,
+      },
+    };
+    vi.mocked(deliverOutboundPayloads).mockResolvedValue([{ ok: true } as never]);
+    vi.mocked(appendAssistantMessageToSessionTranscript).mockResolvedValue({
+      ok: false,
+      reason: "store busy",
+    } as never);
+
+    const params = {
+      ...makeBaseParams({ synthesizedText: "ops digest" }),
+      cfg: { session: { store: "/mock/{agentId}/sessions.json", mainKey: "main" } } as never,
+      cfgWithAgentDefaults: {
+        session: { store: "/mock/{agentId}/sessions.json", mainKey: "main" },
+      } as never,
+      agentId: "main",
+      agentSessionKey: "agent:main:cron:test",
+      routedSessionKey: "agent:main:main",
+      runStartedAt: 1_234,
+      runEndedAt: 1_235,
+    };
+
+    await dispatchCronDelivery(params);
+    await dispatchCronDelivery(params);
+
+    expect(deliverOutboundPayloads).toHaveBeenCalledTimes(2);
+    expect(getCompletedDirectCronDeliveriesCountForTests()).toBe(0);
+  });
 });

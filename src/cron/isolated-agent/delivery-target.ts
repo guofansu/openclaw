@@ -18,13 +18,9 @@ import {
 import { readChannelAllowFromStoreSync } from "../../pairing/pairing-store.js";
 import { normalizeWhatsAppTarget } from "../../plugin-sdk/whatsapp-shared.js";
 import { buildChannelAccountBindings } from "../../routing/bindings.js";
-import {
-  normalizeAccountId,
-  normalizeAgentId,
-  toAgentRequestSessionKey,
-} from "../../routing/session-key.js";
+import { normalizeAccountId, normalizeAgentId } from "../../routing/session-key.js";
 import { deliveryContextFromSession } from "../../utils/delivery-context.js";
-import { resolveCronAgentSessionKey } from "./session-key.js";
+import { resolveCronRoutedSessionKey, resolveCronSessionStoreAgentId } from "./session-key.js";
 
 export type DeliveryTargetResolution =
   | {
@@ -63,17 +59,11 @@ export async function resolveDeliveryTarget(
   const sessionCfg = cfg.session;
   const requestedSessionKeyRaw = jobPayload.sessionKey?.trim();
   const requestedSessionStoreKey = requestedSessionKeyRaw
-    ? requestedSessionKeyRaw.toLowerCase() === "global"
-      ? requestedSessionKeyRaw
-      : sessionCfg?.scope === "global" && requestedSessionKeyRaw.toLowerCase().startsWith("global:")
-        ? requestedSessionKeyRaw.toLowerCase()
-        : resolveCronAgentSessionKey({
-            // Legacy jobs can retain agent-qualified keys. Keep delivery lookup
-            // anchored to the running cron agent instead of switching stores.
-            sessionKey: toAgentRequestSessionKey(requestedSessionKeyRaw) ?? requestedSessionKeyRaw,
-            agentId,
-            mainKey: sessionCfg?.mainKey,
-          })
+    ? resolveCronRoutedSessionKey({
+        cfg,
+        sessionKey: requestedSessionKeyRaw,
+        agentId,
+      })
     : undefined;
   const threadSessionKey =
     requestedSessionStoreKey &&
@@ -91,7 +81,13 @@ export async function resolveDeliveryTarget(
     sessionCfg?.scope === "global"
       ? resolveMainSessionKey(cfg)
       : resolveAgentMainSessionKey({ cfg, agentId });
-  const storePath = resolveStorePath(sessionCfg?.store, { agentId });
+  const storePath = resolveStorePath(sessionCfg?.store, {
+    agentId: resolveCronSessionStoreAgentId({
+      cfg,
+      agentId,
+      sessionKey: threadSessionKey ?? mainSessionKey,
+    }),
+  });
   const store = loadSessionStore(storePath);
 
   // Look up thread-specific session first (e.g. agent:main:main:thread:1234),

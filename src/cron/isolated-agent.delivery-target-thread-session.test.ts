@@ -189,7 +189,7 @@ describe("resolveDeliveryTarget thread session lookup", () => {
     expect(result.threadId).toBe(1008013);
   });
 
-  it("keeps agent-qualified session keys scoped to the running agent store", async () => {
+  it("keeps legacy agent-qualified session keys aligned with the cron run store", async () => {
     mockStore["/mock/main/store.json"] = {
       "agent:main:main": {
         sessionId: "main-s1",
@@ -199,9 +199,15 @@ describe("resolveDeliveryTarget thread session lookup", () => {
       },
     };
     mockStore["/mock/ops/store.json"] = {
+      "agent:main:main": {
+        sessionId: "ops-legacy-s1",
+        updatedAt: 2,
+        lastChannel: "telegram",
+        lastTo: "ops-legacy-chat",
+      },
       "agent:ops:main": {
         sessionId: "ops-s1",
-        updatedAt: 2,
+        updatedAt: 3,
         lastChannel: "telegram",
         lastTo: "ops-chat",
       },
@@ -221,8 +227,66 @@ describe("resolveDeliveryTarget thread session lookup", () => {
       },
     );
 
-    expect(result.to).toBe("ops-chat");
+    expect(result.to).toBe("ops-legacy-chat");
     expect(result.accountId).toBe("acct-ops");
+  });
+
+  it("reads global routes from the default session store for non-default agents", async () => {
+    mockStore["/mock/main/store.json"] = {
+      global: {
+        sessionId: "global-main",
+        updatedAt: 1,
+        lastChannel: "telegram",
+        lastTo: "global-main-chat",
+      },
+    };
+    mockStore["/mock/ops/store.json"] = {
+      global: {
+        sessionId: "global-ops",
+        updatedAt: 2,
+        lastChannel: "telegram",
+        lastTo: "global-ops-chat",
+      },
+    };
+
+    const result = await resolveDeliveryTarget(
+      {
+        session: { scope: "global" },
+      } as OpenClawConfig,
+      "ops",
+      {
+        channel: "last",
+        sessionKey: "global",
+      },
+    );
+
+    expect(result.to).toBe("global-main-chat");
+  });
+
+  it("preserves explicit global session keys outside global scope", async () => {
+    mockStore["/mock/main/store.json"] = {
+      global: {
+        sessionId: "global-main",
+        updatedAt: 1,
+        lastChannel: "telegram",
+        lastTo: "global-main-chat",
+      },
+    };
+    mockStore["/mock/ops/store.json"] = {
+      "agent:ops:main": {
+        sessionId: "ops-main",
+        updatedAt: 2,
+        lastChannel: "telegram",
+        lastTo: "ops-main-chat",
+      },
+    };
+
+    const result = await resolveDeliveryTarget({} as OpenClawConfig, "ops", {
+      channel: "last",
+      sessionKey: "global",
+    });
+
+    expect(result.to).toBe("global-main-chat");
   });
 
   it("preserves global thread session keys under global session scope", async () => {

@@ -380,4 +380,116 @@ describe("runCronIsolatedAgentTurn cron delivery awareness", () => {
       expect(store["agent:main:main"]?.deliveryContext).toBeUndefined();
     });
   });
+
+  it("keeps legacy agent-qualified awareness in the running agent store", async () => {
+    await withTempCronHome(async (home) => {
+      const storeTemplate = path.join(
+        home,
+        ".openclaw",
+        "agents",
+        "{agentId}",
+        "sessions",
+        "sessions.json",
+      );
+      const mainStorePath = storeTemplate.replace("{agentId}", "main");
+      const opsStorePath = storeTemplate.replace("{agentId}", "ops");
+
+      await fs.mkdir(path.dirname(mainStorePath), { recursive: true });
+      await fs.mkdir(path.dirname(opsStorePath), { recursive: true });
+      await fs.writeFile(
+        mainStorePath,
+        JSON.stringify(
+          {
+            "agent:main:main": {
+              sessionId: "main-session",
+              updatedAt: Date.now(),
+              lastProvider: "telegram",
+              lastChannel: "telegram",
+              lastTo: "123",
+            },
+          },
+          null,
+          2,
+        ),
+        "utf-8",
+      );
+      await fs.writeFile(
+        opsStorePath,
+        JSON.stringify(
+          {
+            "agent:main:main": {
+              sessionId: "ops-legacy-session",
+              updatedAt: Date.now(),
+              lastProvider: "telegram",
+              lastChannel: "telegram",
+              lastTo: "123",
+            },
+            "agent:ops:main": {
+              sessionId: "ops-main-session",
+              updatedAt: Date.now(),
+              lastProvider: "telegram",
+              lastChannel: "telegram",
+              lastTo: "999",
+            },
+          },
+          null,
+          2,
+        ),
+        "utf-8",
+      );
+
+      const deps = createCliDeps();
+      mockAgentPayloads([{ text: "legacy awareness" }]);
+
+      const result = await runCronIsolatedAgentTurn({
+        cfg: makeCfg(home, storeTemplate, {
+          agents: {
+            list: [{ id: "main", default: true }, { id: "ops" }],
+          },
+        }),
+        deps,
+        job: {
+          ...makeJob({ kind: "agentTurn", message: "do it" }),
+          agentId: "ops",
+          sessionTarget: "session:agent:main:main",
+          delivery: {
+            mode: "announce",
+            channel: "last",
+          },
+        },
+        message: "do it",
+        sessionKey: "agent:main:main",
+        lane: "cron",
+      });
+
+      expect(result.status).toBe("ok");
+      expect(result.delivered).toBe(true);
+      expect(deps.sendMessageTelegram).toHaveBeenCalledWith(
+        "123",
+        "legacy awareness",
+        expect.objectContaining({
+          messageThreadId: undefined,
+        }),
+      );
+
+      const opsTranscript = await fs.readFile(
+        resolveSessionFilePath("ops-legacy-session", undefined, {
+          agentId: "ops",
+          sessionsDir: path.dirname(opsStorePath),
+        }),
+        "utf-8",
+      );
+      expect(opsTranscript).toContain("legacy awareness");
+
+      await expect(
+        fs.readFile(
+          resolveSessionFilePath("main-session", undefined, {
+            agentId: "main",
+            sessionsDir: path.dirname(mainStorePath),
+          }),
+          "utf-8",
+        ),
+      ).rejects.toThrow();
+    });
+  });
 });

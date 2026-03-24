@@ -1,4 +1,3 @@
-import { resolveSessionAgentId } from "../../agents/agent-scope.js";
 import { countActiveDescendantRuns } from "../../agents/subagent-registry.js";
 import { SILENT_REPLY_TOKEN } from "../../auto-reply/tokens.js";
 import type { ReplyPayload } from "../../auto-reply/types.js";
@@ -22,13 +21,13 @@ import {
 import { resolveAgentOutboundIdentity } from "../../infra/outbound/identity.js";
 import { buildOutboundSessionContext } from "../../infra/outbound/session-context.js";
 import { logWarn } from "../../logger.js";
-import { isCronSessionKey, toAgentRequestSessionKey } from "../../routing/session-key.js";
+import { isCronSessionKey } from "../../routing/session-key.js";
 import { deliveryContextFromSession } from "../../utils/delivery-context.js";
 import type { CronJob, CronRunTelemetry } from "../types.js";
 import type { DeliveryTargetResolution } from "./delivery-target.js";
 import { pickSummaryFromOutput } from "./helpers.js";
 import type { RunCronAgentTurnResult } from "./run.js";
-import { resolveCronAgentSessionKey } from "./session-key.js";
+import { resolveCronRoutedSessionKey, resolveCronSessionStoreAgentId } from "./session-key.js";
 import {
   expectsSubagentFollowup,
   isLikelyInterimCronMessage,
@@ -281,19 +280,11 @@ function resolveCronAwarenessSessionKey(params: {
 }): string {
   const requestedSessionKey = params.sessionKey.trim();
   const requestedStoreKey = requestedSessionKey
-    ? requestedSessionKey.toLowerCase() === "global"
-      ? resolveMainSessionKey(params.cfg)
-      : params.cfg.session?.scope === "global" &&
-          requestedSessionKey.toLowerCase().startsWith("global:")
-        ? requestedSessionKey.toLowerCase()
-        : resolveCronAgentSessionKey({
-            // Legacy jobs can retain agent-qualified keys. Keep transcript
-            // awareness scoped to the running cron agent instead of following
-            // another agent's store/transcript.
-            sessionKey: toAgentRequestSessionKey(requestedSessionKey) ?? requestedSessionKey,
-            agentId: params.agentId,
-            mainKey: params.cfg.session?.mainKey,
-          })
+    ? resolveCronRoutedSessionKey({
+        cfg: params.cfg,
+        sessionKey: requestedSessionKey,
+        agentId: params.agentId,
+      })
     : undefined;
   const canonicalRequestedKey =
     requestedStoreKey &&
@@ -308,11 +299,13 @@ function resolveCronAwarenessSessionKey(params: {
         })
       : requestedStoreKey;
   if (canonicalRequestedKey && !isCronSessionKey(canonicalRequestedKey)) {
-    const storeAgentId = resolveSessionAgentId({
-      sessionKey: canonicalRequestedKey,
-      config: params.cfg,
+    const storePath = resolveStorePath(params.cfg.session?.store, {
+      agentId: resolveCronSessionStoreAgentId({
+        cfg: params.cfg,
+        agentId: params.agentId,
+        sessionKey: canonicalRequestedKey,
+      }),
     });
-    const storePath = resolveStorePath(params.cfg.session?.store, { agentId: storeAgentId });
     const entry = loadSessionStore(storePath)[canonicalRequestedKey];
     if (
       typeof entry?.sessionId === "string" &&
@@ -355,7 +348,11 @@ function resolveCronAwarenessMirror(params: {
   });
   return {
     sessionKey: awarenessSessionKey,
-    agentId: resolveSessionAgentId({ sessionKey: awarenessSessionKey, config: params.cfg }),
+    agentId: resolveCronSessionStoreAgentId({
+      cfg: params.cfg,
+      agentId: params.agentId,
+      sessionKey: awarenessSessionKey,
+    }),
     text,
     mediaUrls,
     idempotencyKey: buildCronAwarenessIdempotencyKey({
@@ -376,7 +373,7 @@ async function persistCronAwarenessMirror(params: {
     mediaUrls?: string[];
     idempotencyKey: string;
   };
-}): Promise<void> {
+}): Promise<boolean> {
   try {
     const storePath = resolveStorePath(params.cfg.session?.store, {
       agentId: params.mirror.agentId,
@@ -401,9 +398,12 @@ async function persistCronAwarenessMirror(params: {
       logWarn(
         `[cron:${params.jobId}] failed to mirror delivered output into awareness transcript: ${appended.reason}`,
       );
+      return false;
     }
+    return true;
   } catch (err) {
     logWarn(`[cron:${params.jobId}] failed to persist awareness transcript mirror: ${String(err)}`);
+    return false;
   }
 }
 
@@ -607,14 +607,17 @@ export async function dispatchCronDelivery(
         : await runDelivery();
       delivered = deliveryResults.length > 0;
       if (delivered) {
-        rememberCompletedDirectCronDelivery(deliveryIdempotencyKey, deliveryResults);
+        let awarenessPersisted = true;
         if (awarenessMirror) {
-          await persistCronAwarenessMirror({
+          awarenessPersisted = await persistCronAwarenessMirror({
             cfg: params.cfgWithAgentDefaults,
             jobId: params.job.id,
             delivery,
             mirror: awarenessMirror,
           });
+        }
+        if (awarenessPersisted) {
+          rememberCompletedDirectCronDelivery(deliveryIdempotencyKey, deliveryResults);
         }
       }
       return null;

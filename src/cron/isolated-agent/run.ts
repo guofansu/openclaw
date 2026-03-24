@@ -63,7 +63,7 @@ import {
 } from "./helpers.js";
 import { resolveCronModelSelection } from "./model-selection.js";
 import { buildCronAgentDefaultsConfig } from "./run-config.js";
-import { resolveCronAgentSessionKey } from "./session-key.js";
+import { resolveCronAgentSessionKey, resolveCronRoutedSessionKey } from "./session-key.js";
 import { resolveCronSession } from "./session.js";
 import { resolveCronSkillsSnapshot } from "./skills-snapshot.js";
 import { isLikelyInterimCronMessage } from "./subagent-followup.js";
@@ -224,6 +224,11 @@ export async function runCronIsolatedAgentTurn(params: {
 
   const baseSessionKey = (params.sessionKey?.trim() || `cron:${params.job.id}`).trim();
   const agentSessionKey = resolveCronAgentSessionKey({ sessionKey: baseSessionKey, agentId });
+  const routedSessionKey = resolveCronRoutedSessionKey({
+    cfg: params.cfg,
+    sessionKey: baseSessionKey,
+    agentId,
+  });
   const payloadHookExternalContentSource =
     params.job.payload.kind === "agentTurn" ? params.job.payload.externalContentSource : undefined;
   const hookExternalContentSource =
@@ -334,7 +339,7 @@ export async function runCronIsolatedAgentTurn(params: {
     cfg: cfgWithAgentDefaults,
     job: params.job,
     agentId,
-    sessionKey: baseSessionKey,
+    sessionKey: routedSessionKey,
     deliveryContract,
   });
 
@@ -742,7 +747,7 @@ export async function runCronIsolatedAgentTurn(params: {
     deps: params.deps,
     job: params.job,
     agentId,
-    routedSessionKey: baseSessionKey,
+    routedSessionKey,
     agentSessionKey,
     runSessionId,
     runStartedAt,
