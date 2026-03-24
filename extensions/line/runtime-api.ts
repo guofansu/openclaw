@@ -23,10 +23,12 @@ export {
   setSetupChannelEnabled,
   splitSetupEntries,
 } from "openclaw/plugin-sdk/setup";
-export * from "openclaw/plugin-sdk/line-runtime";
-
 export * from "./src/accounts.js";
 export * from "./src/bot-access.js";
+export * from "./src/bot-handlers.js";
+export * from "./src/bot-message-context.js";
+export * from "./src/bot.js";
+export * from "./src/monitor.js";
 export * from "./src/channel-access-token.js";
 export * from "./src/config-schema.js";
 export * from "./src/download.js";
