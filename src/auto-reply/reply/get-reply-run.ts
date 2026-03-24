@@ -199,6 +199,9 @@ type RunPreparedReplyParams = {
   storePath?: string;
   workspaceDir: string;
   abortedLastRun: boolean;
+  /** True when images triggered a model switch to imageModel.
+   *  Used to preserve auth profile overrides during temporary model switches. */
+  hasAppliedImageModelOverride?: boolean;
 };
 
 export async function runPreparedReply(
@@ -249,6 +252,7 @@ export async function runPreparedReply(
     resolvedElevatedLevel,
     execOverrides,
     abortedLastRun,
+    hasAppliedImageModelOverride,
   } = params;
   let currentSystemSent = systemSent;
 
@@ -508,6 +512,7 @@ export async function runPreparedReply(
     sessionKey,
     storePath,
     isNewSession,
+    hasAppliedImageModelOverride,
   });
   const authProfileIdSource = sessionEntry?.authProfileOverrideSource;
   const followupRun = {
@@ -573,6 +578,11 @@ export async function runPreparedReply(
       inputProvenance: ctx.InputProvenance ?? sessionCtx.InputProvenance,
       extraSystemPrompt: extraSystemPromptParts.join("\n\n") || undefined,
       ...(isReasoningTagProvider(provider) ? { enforceFinalTag: true } : {}),
+      // Pass image model fallbacks when image model override is active.
+      // Note: Empty array [] is truthy, so this correctly preserves [] (no fallbacks)
+      // vs undefined (use default fallback chain). The downstream model-fallback.ts
+      // distinguishes these cases via `fallbacksOverride !== undefined`.
+      ...(opts?.modelOverrideFallbacks ? { imageModelFallbacks: opts.modelOverrideFallbacks } : {}),
     },
   };
 
