@@ -448,7 +448,11 @@ export async function handleSlackAction(
           limit: limit ?? undefined,
         })
       : await slackActionRuntime.searchSlackMessages(query, { limit: limit ?? undefined });
-    return jsonResult({ ok: true, messages: result.messages?.matches, total: result.messages?.total });
+    return jsonResult({
+      ok: true,
+      messages: result.messages?.matches,
+      total: result.messages?.total,
+    });
   }
 
   throw new Error(`Unknown action: ${action}`);
