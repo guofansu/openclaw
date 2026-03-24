@@ -9,8 +9,10 @@ import { resolveAgentTimeoutMs } from "../../agents/timeout.js";
 import { DEFAULT_AGENT_WORKSPACE_DIR, ensureAgentWorkspace } from "../../agents/workspace.js";
 import { resolveChannelModelOverride } from "../../channels/model-overrides.js";
 import { type OpenClawConfig, loadConfig } from "../../config/config.js";
+import { coerceSecretRef } from "../../config/types.secrets.js";
 import { defaultRuntime } from "../../runtime.js";
 import { normalizeStringEntries } from "../../shared/string-normalization.js";
+import { isPlainObject } from "../../utils.js";
 import { resolveCommandAuthorization } from "../command-auth.js";
 import type { MsgContext } from "../templating.js";
 import { SILENT_REPLY_TOKEN } from "../tokens.js";
@@ -99,13 +101,81 @@ async function applyLinkUnderstandingIfNeeded(params: {
   return true;
 }
 
+function hasUnresolvedSecretRef(value: unknown, seen = new WeakSet<object>()): boolean {
+  if (coerceSecretRef(value) !== null) {
+    return true;
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => hasUnresolvedSecretRef(entry, seen));
+  }
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  if (seen.has(value)) {
+    return false;
+  }
+  seen.add(value);
+  for (const entry of Object.values(value)) {
+    if (hasUnresolvedSecretRef(entry, seen)) {
+      seen.delete(value);
+      return true;
+    }
+  }
+  seen.delete(value);
+  return false;
+}
+
+function refreshUnresolvedSecretRefs(
+  override: unknown,
+  runtime: unknown,
+  seen = new WeakMap<object, unknown>(),
+): unknown {
+  if (coerceSecretRef(override) !== null) {
+    return runtime;
+  }
+  if (Array.isArray(override)) {
+    const runtimeItems = Array.isArray(runtime) ? runtime : [];
+    return override.map((entry, index) =>
+      refreshUnresolvedSecretRefs(entry, runtimeItems[index], seen),
+    );
+  }
+  if (!isPlainObject(override)) {
+    return override;
+  }
+  const cached = seen.get(override);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const next: Record<string, unknown> = {};
+  seen.set(override, next);
+  const runtimeObject = isPlainObject(runtime) ? runtime : {};
+  for (const [key, value] of Object.entries(override)) {
+    next[key] = refreshUnresolvedSecretRefs(value, runtimeObject[key], seen);
+  }
+  return next;
+}
+
+function resolveReplyConfig(configOverride?: OpenClawConfig): OpenClawConfig {
+  if (configOverride == null) {
+    return loadConfig();
+  }
+  if (!hasUnresolvedSecretRef(configOverride)) {
+    return configOverride;
+  }
+  const runtimeCfg = loadConfig();
+  defaultRuntime.error?.(
+    "getReplyFromConfig: configOverride contains unresolved SecretRef — refreshing stale values from loadConfig()",
+  );
+  return refreshUnresolvedSecretRefs(configOverride, runtimeCfg) as OpenClawConfig;
+}
+
 export async function getReplyFromConfig(
   ctx: MsgContext,
   opts?: GetReplyOptions,
   configOverride?: OpenClawConfig,
 ): Promise<ReplyPayload | ReplyPayload[] | undefined> {
   const isFastTestEnv = process.env.OPENCLAW_TEST_FAST === "1";
-  const cfg = configOverride ?? loadConfig();
+  const cfg = resolveReplyConfig(configOverride);
   const targetSessionKey =
     ctx.CommandSource === "native" ? ctx.CommandTargetSessionKey?.trim() : undefined;
   const agentSessionKey = targetSessionKey || ctx.SessionKey;
